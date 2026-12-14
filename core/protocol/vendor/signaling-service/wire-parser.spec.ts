@@ -37,6 +37,11 @@ describe('parseSignalingWire', () => {
       { type: 'peer-left', sender: 'server', payload: { peerId: 'a' } },
       { type: 'leave', sender: 'a', payload: {} },
       { type: 'error', sender: 'server', payload: { code: 'bad', message: 'detail' } },
+      {
+        type: 'error',
+        sender: 'server',
+        payload: { code: 'target-not-found', nonceHex: '01'.repeat(16) },
+      },
     ];
     for (const message of messages)
       expect(parseSignalingWire(JSON.stringify(message))?.type).toBe(message.type);
@@ -111,6 +116,10 @@ describe('parseSignalingWire', () => {
       },
       { type: 'room-state', sender: 'server', payload: { peers: [7] } },
       { type: 'error', sender: 'server', payload: { code: 'x', message: 7 } },
+      { type: 'error', sender: 'server', payload: { code: 'x', nonceHex: 'AB'.repeat(16) } },
+      { type: 'error', sender: 'server', payload: { code: 'x', nonceHex: '01'.repeat(15) } },
+      { type: 'error', sender: 'server', payload: { code: 'x', nonceHex: '01'.repeat(17) } },
+      { type: 'error', sender: 'server', payload: { code: 'x', nonceHex: 7 } },
     ]) {
       expect(parseSignalingWire(JSON.stringify(value))).toBeNull();
     }

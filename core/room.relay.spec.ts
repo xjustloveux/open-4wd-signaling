@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { emptyRoom } from './state';
-import { step } from './room';
+import { emptyRoom, nonceKey } from './state';
+import { SIGNAL_NONCE_MAX_ENTRIES, step } from './room';
 import { makeIdentity, makeRegisterRaw, makeSignedSignalRaw } from './test-support';
-import { ERR_LEFT, ERR_TARGET_NOT_FOUND } from './constants';
+import { ERR_LEFT, ERR_RELAY_FULL, ERR_TARGET_NOT_FOUND } from './constants';
 
 const NOW = 1_700_000_000_000;
 const ROOM = 'room:123e4567-e89b-42d3-a456-426614174000';
@@ -24,6 +24,23 @@ async function twoPeerRoom() {
     NOW,
   ).state;
   return { alice, bob, state };
+}
+
+async function roomOf(members: readonly (readonly [string, ReturnType<typeof makeIdentity>])[]) {
+  let state = emptyRoom(ROOM);
+  for (const [conn, identity] of members) {
+    state = step(state, { kind: 'connected', conn }, NOW).state;
+    state = step(
+      state,
+      { kind: 'message', conn, raw: await makeRegisterRaw(identity, ROOM, NOW) },
+      NOW,
+    ).state;
+  }
+  return state;
+}
+
+function nonceHexOf(raw: string): string {
+  return (JSON.parse(raw) as { nonceHex: string }).nonceHex;
 }
 
 describe('step —— 轉發', () => {
@@ -54,13 +71,231 @@ describe('step —— 轉發', () => {
       now: NOW,
     });
     const result = step(state, { kind: 'message', conn: 'a', raw }, NOW);
-    expect(result.effects).toHaveLength(1);
-    const effect = result.effects[0]!;
-    expect(effect.kind === 'send' && effect.conn).toBe('a');
-    expect(effect.kind === 'send' && effect.wire.type).toBe('error');
+    expect(result.effects).toEqual([
+      {
+        kind: 'send',
+        conn: 'a',
+        wire: {
+          type: 'error',
+          sender: 'server',
+          payload: { code: ERR_TARGET_NOT_FOUND, nonceHex: nonceHexOf(raw) },
+        },
+      },
+    ]);
+  });
+
+  it('多位成員同時離房時，每則退回都帶被退回那則訊息的 nonceHex', async () => {
+    const alice = makeIdentity(1);
+    const bob = makeIdentity(2);
+    const carol = makeIdentity(3);
+    const dave = makeIdentity(4);
+    let state = await roomOf([
+      ['a', alice],
+      ['b', bob],
+      ['c', carol],
+      ['d', dave],
+    ]);
+    const signal = (target: typeof bob, nonceByte: number) =>
+      makeSignedSignalRaw({
+        identity: alice,
+        scope: ROOM,
+        target: target.peerId,
+        message: { type: 'sdp-offer', sdp: `offer-${nonceByte}` },
+        now: NOW,
+        nonceByte,
+      });
+    const toBobFirst = await signal(bob, 11);
+    const toCarol = await signal(carol, 12);
+    const toBobSecond = await signal(bob, 13);
+    const toDave = await signal(dave, 14);
+
+    const delivered = step(state, { kind: 'message', conn: 'a', raw: toBobFirst }, NOW);
+    expect(delivered.effects).toEqual([{ kind: 'send', conn: 'b', wire: JSON.parse(toBobFirst) }]);
+    state = delivered.state;
+    state = step(state, { kind: 'closed', conn: 'b' }, NOW).state;
+    state = step(state, { kind: 'closed', conn: 'c' }, NOW).state;
+
+    const errors: unknown[] = [];
+    for (const raw of [toCarol, toBobSecond, toDave]) {
+      const result = step(state, { kind: 'message', conn: 'a', raw }, NOW);
+      state = result.state;
+      errors.push(...result.effects);
+    }
+
+    expect(errors).toEqual([
+      {
+        kind: 'send',
+        conn: 'a',
+        wire: {
+          type: 'error',
+          sender: 'server',
+          payload: { code: ERR_TARGET_NOT_FOUND, nonceHex: nonceHexOf(toCarol) },
+        },
+      },
+      {
+        kind: 'send',
+        conn: 'a',
+        wire: {
+          type: 'error',
+          sender: 'server',
+          payload: { code: ERR_TARGET_NOT_FOUND, nonceHex: nonceHexOf(toBobSecond) },
+        },
+      },
+      { kind: 'send', conn: 'd', wire: JSON.parse(toDave) },
+    ]);
+  });
+
+  it('被退回的 nonce 不記入已見表，同一則再送一次會再收到一次退回', async () => {
+    const { alice, state } = await twoPeerRoom();
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: makeIdentity(3).peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: NOW,
+      nonceByte: 31,
+    });
+    const rejected = {
+      kind: 'send',
+      conn: 'a',
+      wire: {
+        type: 'error',
+        sender: 'server',
+        payload: { code: ERR_TARGET_NOT_FOUND, nonceHex: nonceHexOf(raw) },
+      },
+    };
+
+    const first = step(state, { kind: 'message', conn: 'a', raw }, NOW);
+    expect(first.effects).toEqual([rejected]);
+    expect(first.state.seenSignalNonces.size).toBe(state.seenSignalNonces.size);
+    expect(step(first.state, { kind: 'message', conn: 'a', raw }, NOW).effects).toEqual([rejected]);
+  });
+
+  it('簽章無效的訊息送給不在房內的對象時靜默丟棄、不回 target-not-found', async () => {
+    const { alice, state } = await twoPeerRoom();
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: makeIdentity(3).peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: NOW,
+      nonceByte: 32,
+    });
+    const wire = JSON.parse(raw) as { signatureHex: string };
+    const flipped = wire.signatureHex.startsWith('0') ? '1' : '0';
+    const tampered = JSON.stringify({
+      ...wire,
+      signatureHex: `${flipped}${wire.signatureHex.slice(1)}`,
+    });
+
+    expect(step(state, { kind: 'message', conn: 'a', raw: tampered }, NOW).effects).toEqual([]);
+  });
+
+  it('已見表滿時回帶 nonceHex 的 relay-full、不轉發也不寫入已見表', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const full = new Map<string, number>();
+    for (let index = 0; index < SIGNAL_NONCE_MAX_ENTRIES; index += 1)
+      full.set(`filler ${index}`, NOW);
+    const crowded = { ...state, seenSignalNonces: full };
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: NOW,
+      nonceByte: 33,
+    });
+
+    const result = step(crowded, { kind: 'message', conn: 'a', raw }, NOW);
+
+    expect(result.effects).toEqual([
+      {
+        kind: 'send',
+        conn: 'a',
+        wire: {
+          type: 'error',
+          sender: 'server',
+          payload: { code: ERR_RELAY_FULL, nonceHex: nonceHexOf(raw) },
+        },
+      },
+    ]);
+    expect(result.state.seenSignalNonces.size).toBe(SIGNAL_NONCE_MAX_ENTRIES);
+    expect(result.state.seenSignalNonces.has(nonceKey(alice.peerId, nonceHexOf(raw)))).toBe(false);
+  });
+
+  it('已見表滿時簽章無效的訊息收到 relay-full（表滿檢查先於驗章）', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const full = new Map<string, number>();
+    for (let index = 0; index < SIGNAL_NONCE_MAX_ENTRIES; index += 1)
+      full.set(`filler ${index}`, NOW);
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: NOW,
+      nonceByte: 35,
+    });
+    const wire = JSON.parse(raw) as { signatureHex: string };
+    const flipped = wire.signatureHex.startsWith('0') ? '1' : '0';
+    const tampered = JSON.stringify({
+      ...wire,
+      signatureHex: `${flipped}${wire.signatureHex.slice(1)}`,
+    });
+
+    const result = step(
+      { ...state, seenSignalNonces: full },
+      { kind: 'message', conn: 'a', raw: tampered },
+      NOW,
+    );
+
+    expect(result.effects).toEqual([
+      {
+        kind: 'send',
+        conn: 'a',
+        wire: {
+          type: 'error',
+          sender: 'server',
+          payload: { code: ERR_RELAY_FULL, nonceHex: nonceHexOf(raw) },
+        },
+      },
+    ]);
+    expect(result.state.seenSignalNonces.size).toBe(SIGNAL_NONCE_MAX_ENTRIES);
+  });
+
+  it('已見表滿時重送已見過的 nonce 靜默丟棄', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: NOW,
+      nonceByte: 34,
+    });
+    const full = new Map<string, number>([[nonceKey(alice.peerId, nonceHexOf(raw)), NOW]]);
+    for (let index = 1; index < SIGNAL_NONCE_MAX_ENTRIES; index += 1)
+      full.set(`filler ${index}`, NOW);
+
     expect(
-      effect.kind === 'send' && (effect.wire as { payload: { code: string } }).payload.code,
-    ).toBe(ERR_TARGET_NOT_FOUND);
+      step({ ...state, seenSignalNonces: full }, { kind: 'message', conn: 'a', raw }, NOW).effects,
+    ).toEqual([]);
+  });
+
+  it('已轉發過的 nonce 重送給已離房的對象時靜默丟棄、不回 target-not-found', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: NOW,
+      nonceByte: 21,
+    });
+    const delivered = step(state, { kind: 'message', conn: 'a', raw }, NOW).state;
+    const left = step(delivered, { kind: 'closed', conn: 'b' }, NOW).state;
+
+    expect(step(left, { kind: 'message', conn: 'a', raw }, NOW).effects).toEqual([]);
   });
 
   it('連線關閉使其餘成員收到 peer-left', async () => {

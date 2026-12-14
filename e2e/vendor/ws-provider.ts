@@ -22,7 +22,12 @@ import {
 } from './signal-envelope';
 import type { SignalingWire } from './wire';
 import { parseSignalingWire } from './wire-parser';
-import { createSignalingSessionObservers } from './session-observers';
+import { createSignalingSessionObservers, type UndeliveredSignalSource } from './session-observers';
+
+/** 伺服器未轉發 signal 時的錯誤碼：目標不在房域、已見表達到上限。 */
+const SIGNAL_NOT_RELAYED_CODES: ReadonlySet<string> = new Set(['target-not-found', 'relay-full']);
+/** 等待對應退回的已送出 signal 上限筆數。 */
+const PENDING_SIGNAL_MAX = 256;
 
 /** WebSocketSignalingProvider 所需的最小瀏覽器 socket 表面。 */
 export interface WebSocketLike {
@@ -130,6 +135,33 @@ export class WebSocketSignalingProvider implements SignalingProvider {
     const handlers = new Set<
       (from: PeerId, message: SignalMessage, meta: { readonly nonce: string }) => void
     >();
+    const undeliveredHandlers = new Set<(target: PeerId, message: SignalMessage) => void>();
+    // 已送出的 signal，以 nonceHex 為鍵、依送出順序排列；未轉發錯誤（target-not-found、relay-full）帶回的
+    // nonceHex 對到其中一則。
+    const pending = new Map<
+      string,
+      { readonly target: PeerId; readonly message: SignalMessage; readonly at: number }
+    >();
+    const prunePending = (now: number): void => {
+      for (const [nonceHex, entry] of pending) {
+        if (
+          pending.size <= PENDING_SIGNAL_MAX &&
+          now - entry.at <= Network.signaling.HANDSHAKE_TIMEOUT_MS
+        )
+          return;
+        pending.delete(nonceHex);
+      }
+    };
+    const takeRejected = (
+      nonceHex: string | undefined,
+    ): { target: PeerId; message: SignalMessage } | null => {
+      prunePending(Date.now());
+      if (nonceHex === undefined) return null;
+      const entry = pending.get(nonceHex);
+      if (entry === undefined) return null;
+      pending.delete(nonceHex);
+      return entry;
+    };
     const seen = new Set<string>();
     const seenOrder: string[] = [];
     let explicitlyClosed = false;
@@ -166,6 +198,14 @@ export class WebSocketSignalingProvider implements SignalingProvider {
           for (const handler of [...leftHandlers]) handler(wire.payload.peerId);
         return;
       }
+      if (wire?.type === 'error') {
+        if (!SIGNAL_NOT_RELAYED_CODES.has(wire.payload.code)) return;
+        const rejected = takeRejected(wire.payload.nonceHex);
+        if (rejected !== null)
+          for (const handler of [...undeliveredHandlers])
+            handler(rejected.target, rejected.message);
+        return;
+      }
       if (wire?.type !== 'signal-v1') return;
       const signed = decodeSignedSignalWire(wire);
       if (
@@ -184,7 +224,7 @@ export class WebSocketSignalingProvider implements SignalingProvider {
       { messages: handlers, joined: joinedHandlers, left: leftHandlers, close: closeHandlers },
       () => !open && closeNotified,
     );
-    return ok({
+    const session: SignalingSession & UndeliveredSignalSource = {
       providerId: this.providerId,
       scope: input.scope,
       get peers() {
@@ -206,26 +246,41 @@ export class WebSocketSignalingProvider implements SignalingProvider {
             async (bytes) => new Uint8Array(await sign(bytes)),
             input.localPeerId,
           );
-          socket.send(JSON.stringify(wire));
+          const now = Date.now();
+          pending.set(wire.nonceHex, { target, message, at: now });
+          prunePending(now);
+          try {
+            socket.send(JSON.stringify(wire));
+          } catch (error) {
+            pending.delete(wire.nonceHex);
+            throw error;
+          }
           return ok(undefined);
         } catch (error) {
           return err(new Error(`signaling 傳送失敗: ${String(error)}`));
         }
       },
       ...observers,
+      onUndelivered: (handler: (target: PeerId, message: SignalMessage) => void) => {
+        undeliveredHandlers.add(handler);
+        return () => undeliveredHandlers.delete(handler);
+      },
       isOpen: () => open,
       close: () => {
         if (explicitlyClosed) return Promise.resolve();
         explicitlyClosed = true;
         open = false;
         handlers.clear();
+        undeliveredHandlers.clear();
+        pending.clear();
         joinedHandlers.clear();
         leftHandlers.clear();
         closeHandlers.clear();
         socket.close();
         return Promise.resolve();
       },
-    });
+    };
+    return ok(session);
   }
 
   /** 判斷 endpoint 設定與最近連線狀態是否仍允許建立新 session。 */

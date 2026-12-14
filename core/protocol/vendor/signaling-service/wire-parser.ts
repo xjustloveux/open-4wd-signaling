@@ -1,3 +1,4 @@
+import { Protocol } from '@open4wd/system-constants';
 import type { SignalingWire } from './wire';
 import { decodeSignedSignalWire } from './signal-envelope';
 
@@ -16,6 +17,9 @@ const optionalText = (value: unknown, max = MAX_ID): boolean =>
   value === undefined || text(value, max);
 const finite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
+const NONCE_HEX = new RegExp(`^[0-9a-f]{${Protocol.security.P2P_MESSAGE_NONCE_BYTES * 2}}$`);
+const optionalNonceHex = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'string' && NONCE_HEX.test(value));
 
 /** 不信任 signaling JSON 的完整 runtime shape gate。 */
 export function parseSignalingWire(data: unknown): SignalingWire | null {
@@ -63,7 +67,12 @@ export function parseSignalingWire(data: unknown): SignalingWire | null {
       if (!text(payload['peerId'])) return null;
       break;
     case 'error':
-      if (!text(payload['code']) || !optionalText(payload['message'], MAX_MESSAGE)) return null;
+      if (
+        !text(payload['code']) ||
+        !optionalText(payload['message'], MAX_MESSAGE) ||
+        !optionalNonceHex(payload['nonceHex'])
+      )
+        return null;
       break;
     case 'leave':
       break;

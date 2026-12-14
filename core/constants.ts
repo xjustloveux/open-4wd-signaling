@@ -28,6 +28,8 @@ export const ERR_REGISTER_REJECTED = 'register-rejected';
 export const ERR_ROOM_FULL = 'room-full';
 /** 訊號目標不在房間內時使用的錯誤碼。 */
 export const ERR_TARGET_NOT_FOUND = 'target-not-found';
+/** 訊號已見表達到上限、本則未轉發時使用的錯誤碼。 */
+export const ERR_RELAY_FULL = 'relay-full';
 /** 房間已停止接受操作時使用的錯誤碼。 */
 export const ERR_ROOM_CLOSED = 'room-closed';
 /** 連線尚未註冊即送出其他訊息時使用的錯誤碼。 */

@@ -64,8 +64,8 @@
     "semantic_hash": "365501129ccc1a63c975f4851c37d08f"
   },
   "core/constants.ts": {
-    "ast_hash": "233eb77b79723e98a6eee2d09cb76523",
-    "semantic_hash": "233eb77b79723e98a6eee2d09cb76523"
+    "ast_hash": "0b1e68344c303659bef5550aab2c8749",
+    "semantic_hash": "0b1e68344c303659bef5550aab2c8749"
   },
   "core/protocol/index.ts": {
     "ast_hash": "46c211498e13849ef45df4c3250f4c84",
@@ -124,16 +124,16 @@
     "semantic_hash": "9c5b5ea0c7adce201604f5b3232a4d79"
   },
   "core/protocol/vendor/signaling-service/wire-parser.spec.ts": {
-    "ast_hash": "ad15ddc7926ef58c73ca1d631ea1d530",
-    "semantic_hash": "ad15ddc7926ef58c73ca1d631ea1d530"
+    "ast_hash": "110a8e49a6f061e3aaec3fe772343151",
+    "semantic_hash": "110a8e49a6f061e3aaec3fe772343151"
   },
   "core/protocol/vendor/signaling-service/wire-parser.ts": {
-    "ast_hash": "fdcfd103a337d124c3ca0d41b229761a",
-    "semantic_hash": "fdcfd103a337d124c3ca0d41b229761a"
+    "ast_hash": "7ab8d6b5e5cc0c81c0e28c4cd9276df7",
+    "semantic_hash": "7ab8d6b5e5cc0c81c0e28c4cd9276df7"
   },
   "core/protocol/vendor/signaling-service/wire.ts": {
-    "ast_hash": "e2017d23d4abbd0754250bb771cf998c",
-    "semantic_hash": "e2017d23d4abbd0754250bb771cf998c"
+    "ast_hash": "adf6b25898da15e373b51ac9078a67f1",
+    "semantic_hash": "adf6b25898da15e373b51ac9078a67f1"
   },
   "core/rate-limit.spec.ts": {
     "ast_hash": "868b62224680d1ef35c83fc50fa2bb32",
@@ -160,8 +160,8 @@
     "semantic_hash": "0e1ddacff5b0af909ade0d7cc89f3d3e"
   },
   "core/room.relay.spec.ts": {
-    "ast_hash": "dbf8bf9c82dcb4a72d62176b0d73969b",
-    "semantic_hash": "dbf8bf9c82dcb4a72d62176b0d73969b"
+    "ast_hash": "d64cf633aa3d68524ff5c9a335186ef6",
+    "semantic_hash": "d64cf633aa3d68524ff5c9a335186ef6"
   },
   "core/room.security.spec.ts": {
     "ast_hash": "3f31480ea56b126fde04fa81afc38910",
@@ -176,8 +176,8 @@
     "semantic_hash": "e7ec3fee1e319b50bad6e328b3d80f7c"
   },
   "core/room.ts": {
-    "ast_hash": "d72752ed9480227cda186cec7948be87",
-    "semantic_hash": "d72752ed9480227cda186cec7948be87"
+    "ast_hash": "4659167c6b5ebc9288fbeff7236e7b8f",
+    "semantic_hash": "4659167c6b5ebc9288fbeff7236e7b8f"
   },
   "core/state.ts": {
     "ast_hash": "98d8ef2bf38cc7c7d753394c34ab686f",
@@ -248,8 +248,8 @@
     "semantic_hash": "881c9ac0d52288fdaec40faefd9ad9c9"
   },
   "e2e/vendor/session-observers.ts": {
-    "ast_hash": "0f54543bb9cca7d66bc2a1929c39d99f",
-    "semantic_hash": "0f54543bb9cca7d66bc2a1929c39d99f"
+    "ast_hash": "f227ac8397319dec163a246b928e09af",
+    "semantic_hash": "f227ac8397319dec163a246b928e09af"
   },
   "e2e/vendor/signal-envelope.ts": {
     "ast_hash": "fdf3bba526f1f8a53ebc0aef6d68390c",
@@ -264,8 +264,8 @@
     "semantic_hash": "a722cff1dddeaa28196aba48f69dc8a7"
   },
   "e2e/vendor/ws-provider.ts": {
-    "ast_hash": "81fd1bbc93a96a02005355f68b132d8e",
-    "semantic_hash": "81fd1bbc93a96a02005355f68b132d8e"
+    "ast_hash": "3133ea1e95803325f7bcc4cb2c1328e9",
+    "semantic_hash": "3133ea1e95803325f7bcc4cb2c1328e9"
   },
   "scripts/check-constants.spec.ts": {
     "ast_hash": "ce77540f08bdf0c64e62ab5e61c47066",
