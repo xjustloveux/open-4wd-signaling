@@ -12,6 +12,7 @@ import {
   ERR_PEER_TIMEOUT,
   ERR_REGISTER_REJECTED,
   ERR_REGISTER_TIMEOUT,
+  ERR_RELAY_FULL,
   ERR_ROOM_FULL,
   ERR_SENDER_MISMATCH,
   ERR_SUPERSEDED,
@@ -51,7 +52,7 @@ export interface StepOptions {
 
 const DEFAULT_STEP_OPTIONS: StepOptions = { peerTimeoutMs: PEER_TIMEOUT_MS };
 /** 單房 replay state 的 fail-closed 硬頂；正常項目會在 30 秒窗後由 tick 剪枝。 */
-const SIGNAL_NONCE_MAX_ENTRIES = 65_536;
+export const SIGNAL_NONCE_MAX_ENTRIES = 65_536;
 
 const server = SERVER_SENDER as PeerId;
 
@@ -61,6 +62,15 @@ function sendWire(conn: ConnId, wire: SignalingWire): Effect {
 
 function errorWire(code: string): SignalingWire {
   return { type: 'error', sender: server, payload: { code } };
+}
+
+/**
+ * 退回未轉發的 signal-v1；nonceHex 為該則訊息的 nonceHex，送出端據此找回該則訊息。
+ * code 為 target-not-found（目標不在房內）或 relay-full（已見表達到上限）。
+ */
+function notRelayedWire(code: string, nonceHex: string): SignalingWire {
+  const payload = { code, nonceHex };
+  return { type: 'error', sender: server, payload };
 }
 
 function roomStateWire(state: RoomState): SignalingWire {
@@ -169,17 +179,20 @@ function handleSignedSignal(
   if (signed.payload.scope !== state.room || signed.signer !== entry.peerId)
     return { state, effects: [] };
 
+  // 已見過的 nonce 靜默丟棄；已見表達到上限時不驗章、不寫表，只回 relay-full 給送出端本身。
+  // 未轉發（relay-full、target-not-found）的 nonce 不記入已見表。
   const key = nonceKey(signed.signer, wire.nonceHex);
-  if (
-    state.seenSignalNonces.has(key) ||
-    state.seenSignalNonces.size >= SIGNAL_NONCE_MAX_ENTRIES ||
-    !verifySignalEnvelope(signed, now)
-  )
-    return { state, effects: [] };
+  if (state.seenSignalNonces.has(key)) return { state, effects: [] };
+  if (state.seenSignalNonces.size >= SIGNAL_NONCE_MAX_ENTRIES)
+    return { state, effects: [sendWire(conn, notRelayedWire(ERR_RELAY_FULL, wire.nonceHex))] };
+  if (!verifySignalEnvelope(signed, now)) return { state, effects: [] };
 
   const targetConn = findConnByPeerId(state, signed.payload.target);
   if (targetConn === undefined)
-    return { state, effects: [sendWire(conn, errorWire(ERR_TARGET_NOT_FOUND))] };
+    return {
+      state,
+      effects: [sendWire(conn, notRelayedWire(ERR_TARGET_NOT_FOUND, wire.nonceHex))],
+    };
 
   const seenSignalNonces = new Map(state.seenSignalNonces);
   seenSignalNonces.set(key, signed.timestamp);

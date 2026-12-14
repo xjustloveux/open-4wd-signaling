@@ -21,7 +21,15 @@ export type SignalingWire =
   | { type: 'peer-joined'; sender: PeerId; payload: { peerId: PeerId } }
   | { type: 'peer-left'; sender: PeerId; payload: { peerId: PeerId } }
   | { type: 'leave'; sender: PeerId; payload: Record<string, never> }
-  | { type: 'error'; sender: PeerId; payload: { code: string; message?: string } };
+  /**
+   * 伺服器錯誤。code 為 target-not-found（目標不在房域）或 relay-full（已見表達到上限）時，
+   * 伺服器未轉發該則 signal-v1，nonceHex 是那則訊息的 nonceHex，送出端據此找回該則訊息。
+   */
+  | {
+      type: 'error';
+      sender: PeerId;
+      payload: { code: string; message?: string; nonceHex?: string };
+    };
 
 /** 可用於 parser 分派的所有 signaling wire 判別字。 */
 export type SignalingWireType = SignalingWire['type'];
