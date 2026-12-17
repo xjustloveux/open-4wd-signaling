@@ -1,7 +1,7 @@
 {
   "README.md": {
-    "ast_hash": "187da5dfae514ec223196735030f1f7b",
-    "semantic_hash": "187da5dfae514ec223196735030f1f7b"
+    "ast_hash": "ceab890b9a3d8e2b24728814ce88aa46",
+    "semantic_hash": "ceab890b9a3d8e2b24728814ce88aa46"
   },
   "adapters/node/config.spec.ts": {
     "ast_hash": "7d2302ab3fd568c405492587308842f4",
@@ -64,20 +64,20 @@
     "semantic_hash": "365501129ccc1a63c975f4851c37d08f"
   },
   "core/constants.ts": {
-    "ast_hash": "0b1e68344c303659bef5550aab2c8749",
-    "semantic_hash": "0b1e68344c303659bef5550aab2c8749"
+    "ast_hash": "fded113a0e6a6219483db971507d0e70",
+    "semantic_hash": "fded113a0e6a6219483db971507d0e70"
   },
   "core/protocol/index.ts": {
-    "ast_hash": "46c211498e13849ef45df4c3250f4c84",
-    "semantic_hash": "46c211498e13849ef45df4c3250f4c84"
+    "ast_hash": "49ae24c860f66a02753c1307164554de",
+    "semantic_hash": "49ae24c860f66a02753c1307164554de"
   },
   "core/protocol/protocol.spec.ts": {
     "ast_hash": "85d0354b2753adb6cb7d9bbcd8775a3c",
     "semantic_hash": "85d0354b2753adb6cb7d9bbcd8775a3c"
   },
   "core/protocol/shim/interfaces.ts": {
-    "ast_hash": "e6d976e983ae67c9342316e2a1370503",
-    "semantic_hash": "e6d976e983ae67c9342316e2a1370503"
+    "ast_hash": "5e919198afa74abecc379a68f3689442",
+    "semantic_hash": "5e919198afa74abecc379a68f3689442"
   },
   "core/protocol/shim/system-constants.ts": {
     "ast_hash": "d3b08d08ede876d92aa89324abe86365",
@@ -120,8 +120,8 @@
     "semantic_hash": "318c1cd7908bff7f167ffdd1e69b9321"
   },
   "core/protocol/vendor/signaling-service/signal-envelope.ts": {
-    "ast_hash": "9c5b5ea0c7adce201604f5b3232a4d79",
-    "semantic_hash": "9c5b5ea0c7adce201604f5b3232a4d79"
+    "ast_hash": "7f9c6d7bdf487f1f0aeb2b71db9c7064",
+    "semantic_hash": "7f9c6d7bdf487f1f0aeb2b71db9c7064"
   },
   "core/protocol/vendor/signaling-service/wire-parser.spec.ts": {
     "ast_hash": "110a8e49a6f061e3aaec3fe772343151",
@@ -160,8 +160,8 @@
     "semantic_hash": "0e1ddacff5b0af909ade0d7cc89f3d3e"
   },
   "core/room.relay.spec.ts": {
-    "ast_hash": "d64cf633aa3d68524ff5c9a335186ef6",
-    "semantic_hash": "d64cf633aa3d68524ff5c9a335186ef6"
+    "ast_hash": "10e4e03f941227c621a2a09a2249646e",
+    "semantic_hash": "10e4e03f941227c621a2a09a2249646e"
   },
   "core/room.security.spec.ts": {
     "ast_hash": "3f31480ea56b126fde04fa81afc38910",
@@ -184,8 +184,8 @@
     "semantic_hash": "98d8ef2bf38cc7c7d753394c34ab686f"
   },
   "core/test-support.ts": {
-    "ast_hash": "7652e4db9a22c9b65349c9dc428b2b8d",
-    "semantic_hash": "7652e4db9a22c9b65349c9dc428b2b8d"
+    "ast_hash": "b252b9d9939a6068f39a18117713b60e",
+    "semantic_hash": "b252b9d9939a6068f39a18117713b60e"
   },
   "core/turn-token-request.spec.ts": {
     "ast_hash": "9ca8b5c8cda0d95405797a6ae3200eca",
@@ -328,8 +328,8 @@
     "semantic_hash": "3f0fa97315fda64b23f071d7ad1dd79d"
   },
   "scripts/protocol-limits.spec.ts": {
-    "ast_hash": "913b7313b9f82ad236e18c4be23be9bd",
-    "semantic_hash": "913b7313b9f82ad236e18c4be23be9bd"
+    "ast_hash": "8732823f67445e9702c6a6d0b708789f",
+    "semantic_hash": "8732823f67445e9702c6a6d0b708789f"
   },
   "scripts/readme-links.test.ts": {
     "ast_hash": "a9bbc7411bb66324942eb12fac903db1",

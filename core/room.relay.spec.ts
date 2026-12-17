@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { emptyRoom, nonceKey } from './state';
 import { SIGNAL_NONCE_MAX_ENTRIES, step } from './room';
-import { makeIdentity, makeRegisterRaw, makeSignedSignalRaw } from './test-support';
+import {
+  makeIdentity,
+  makeRawSignalRaw,
+  makeRegisterRaw,
+  makeRoomRecord,
+  makeSignedSignalRaw,
+} from './test-support';
+import { ROOM_RECORD_MAX_BYTES } from './protocol';
 import { ERR_LEFT, ERR_RELAY_FULL, ERR_TARGET_NOT_FOUND } from './constants';
 
 const NOW = 1_700_000_000_000;
@@ -349,5 +356,103 @@ describe('step —— 轉發', () => {
 
     const otherRoom = { ...state, room: 'room:123e4567-e89b-42d3-b456-426614174001' };
     expect(step(otherRoom, { kind: 'message', conn: 'a', raw }, NOW).effects).toEqual([]);
+  });
+});
+
+describe('step —— 房間頻道紀錄', () => {
+  const ROOM_ID = ROOM.slice('room:'.length);
+  const OTHER_ROOM_ID = '123e4567-e89b-42d3-a456-426614174001';
+
+  it('紀錄的簽署者是送出者、房號是範圍的房號時原樣轉發給 target', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'room-record', record: makeRoomRecord(alice.peerId, ROOM_ID) },
+      now: NOW,
+    });
+    const result = step(state, { kind: 'message', conn: 'a', raw }, NOW);
+    expect(result.effects).toEqual([{ kind: 'send', conn: 'b', wire: JSON.parse(raw) }]);
+  });
+
+  it('target 是送出者自己時轉發回送出者的連線', async () => {
+    const { alice, state } = await twoPeerRoom();
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: alice.peerId,
+      message: { type: 'room-record', record: makeRoomRecord(alice.peerId, ROOM_ID) },
+      now: NOW,
+    });
+    const result = step(state, { kind: 'message', conn: 'a', raw }, NOW);
+    expect(result.effects).toEqual([{ kind: 'send', conn: 'a', wire: JSON.parse(raw) }]);
+  });
+
+  it('紀錄的簽署者不是送出者時不轉發', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const raw = makeRawSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'room-record', record: makeRoomRecord(bob.peerId, ROOM_ID) },
+      now: NOW,
+    });
+    expect(step(state, { kind: 'message', conn: 'a', raw }, NOW).effects).toEqual([]);
+  });
+
+  it('紀錄的房號不是範圍的房號時不轉發', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const raw = makeRawSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'room-record', record: makeRoomRecord(alice.peerId, OTHER_ROOM_ID) },
+      now: NOW,
+    });
+    expect(step(state, { kind: 'message', conn: 'a', raw }, NOW).effects).toEqual([]);
+  });
+
+  it('紀錄序列化後超過 ROOM_RECORD_MAX_BYTES 時不轉發，剛好在上限內時轉發', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const base = makeRoomRecord(alice.peerId, ROOM_ID, { pad: '' });
+    const padTo = (bytes: number) =>
+      makeRoomRecord(alice.peerId, ROOM_ID, {
+        pad: 'x'.repeat(bytes - new TextEncoder().encode(JSON.stringify(base)).byteLength),
+      });
+    const send = (record: unknown, nonceByte: number) =>
+      makeRawSignalRaw({
+        identity: alice,
+        scope: ROOM,
+        target: bob.peerId,
+        message: { type: 'room-record', record },
+        now: NOW,
+        nonceByte,
+      });
+    const atLimit = padTo(ROOM_RECORD_MAX_BYTES);
+    expect(new TextEncoder().encode(JSON.stringify(atLimit)).byteLength).toBe(
+      ROOM_RECORD_MAX_BYTES,
+    );
+    const fits = send(atLimit, 21);
+    expect(step(state, { kind: 'message', conn: 'a', raw: fits }, NOW).effects).toEqual([
+      { kind: 'send', conn: 'b', wire: JSON.parse(fits) },
+    ]);
+    const over = send(padTo(ROOM_RECORD_MAX_BYTES + 1), 22);
+    expect(step(state, { kind: 'message', conn: 'a', raw: over }, NOW).effects).toEqual([]);
+  });
+
+  it('紀錄多一個欄位時不轉發', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const raw = makeRawSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: {
+        type: 'room-record',
+        record: { ...makeRoomRecord(alice.peerId, ROOM_ID), extra: 1 },
+      },
+      now: NOW,
+    });
+    expect(step(state, { kind: 'message', conn: 'a', raw }, NOW).effects).toEqual([]);
   });
 });

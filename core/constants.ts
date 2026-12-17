@@ -16,7 +16,7 @@ export const RATE_LIMIT_PER_MIN = 60;
 /** 連線限流固定窗的毫秒數。 */
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 
-/** 已註冊連線的訊息級限流（每連線每分鐘）。轉發為 1:1 無放大，此限只為擋線速灌流；64 人房開賽的 full-mesh 握手突發約 750 則，故取寬裕值。逾額靜默丟棄不斷線。 */
+/** 已註冊連線的訊息級限流（每連線每分鐘）。轉發為 1:1 無放大，此限只為擋線速灌流；64 人房開賽的 full-mesh 握手突發約 750 則，故取寬裕值。逾額靜默丟棄不斷線。客戶端協定的每連線額度（SIGNALING_MESSAGES_PER_MINUTE_PER_CONNECTION）與此值相同，房間頻道紀錄的定向送達取其一半。 */
 export const MESSAGE_RATE_LIMIT_PER_MIN = 1_200;
 
 /** 伺服器自身送出訊息時的 sender 值 */
