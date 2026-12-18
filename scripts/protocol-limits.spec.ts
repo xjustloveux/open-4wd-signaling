@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { MAX_PEERS, TURN_TOKEN_TTL_SEC } from '../core/constants';
+import { MAX_PEERS, MESSAGE_RATE_LIMIT_PER_MIN, TURN_TOKEN_TTL_SEC } from '../core/constants';
 import { Network } from '../core/protocol/shim/system-constants';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +35,15 @@ describe('cross-file protocol limit tripwires', () => {
     );
     expect(parserMaxWireBytes).toBe(256 * 1024);
     expect(nodeMaxMessageBytes).toBe(parserMaxWireBytes);
+  });
+
+  it('keeps the per-connection message budget equal in core and the vendored signal envelope', () => {
+    const clientBudget = numericConst(
+      'core/protocol/vendor/signaling-service/signal-envelope.ts',
+      'SIGNALING_MESSAGES_PER_MINUTE_PER_CONNECTION',
+    );
+    expect(MESSAGE_RATE_LIMIT_PER_MIN).toBe(1_200);
+    expect(clientBudget).toBe(MESSAGE_RATE_LIMIT_PER_MIN);
   });
 
   it('keeps the TURN credential TTL equal in core and the client shim', () => {

@@ -8,6 +8,7 @@ export {
   decodeSignedSignalWire,
   isSignalingScope,
   normalizeSignalMessage,
+  ROOM_RECORD_MAX_BYTES,
   signSignalEnvelope,
   verifySignalEnvelope,
   type NormalizedSignalMessage,
@@ -20,6 +21,13 @@ export {
   verifyRegisterProof,
   type RegisterProof,
 } from './vendor/signaling-service/register-auth';
-export type { PeerId, SignalMessage, Signature, Timestamp } from './shim/interfaces';
+export type {
+  PeerId,
+  SignalMessage,
+  SignalRoomRecord,
+  Signature,
+  Timestamp,
+} from './shim/interfaces';
 export { Protocol } from './shim/system-constants';
 export { publicKeyToPeerId } from './vendor/key-manager/ed25519';
+export { buildSignedMessage } from './vendor/key-manager/signed-payload';

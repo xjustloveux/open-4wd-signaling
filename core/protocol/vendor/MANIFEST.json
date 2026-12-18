@@ -31,7 +31,7 @@
       "kind": "vendored",
       "local": "signaling-service/signal-envelope.ts",
       "upstream": "src/signaling-service/signal-envelope.ts",
-      "sha256": "cbe0e16571728986327681ac8304e94ea53f6753217b509b4250e25618843724"
+      "sha256": "d65c11f7d08e9201419a649e7ee758f1cfbca23c81aeacb2ebc9366dae887c02"
     },
     {
       "kind": "vendored",

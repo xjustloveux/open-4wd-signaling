@@ -31,13 +31,18 @@ pnpm worker:dry-run
 ```
 
 Worker 使用 SQLite-backed Durable Objects 保存短期成員順序、限流與 replay nonce，不保存
-SDP／ICE。完整 Cloudflare 操作與營運者責任見
+SDP／ICE 與房間頻道紀錄。完整 Cloudflare 操作與營運者責任見
 [deploy/cloudflare/README.md](deploy/cloudflare/README.md)。
 
 ## 規格與架構
 
 平台無關核心位於 `core/`，Node／Cloudflare 傳輸適配器位於 `adapters/`。兩者共用
 canonical scope、register proof、signed `signal-v1` 與 TURN token 協定。
+
+`signal-v1` 承載 WebRTC 握手（SDP／ICE）與房間頻道紀錄（`room-record`）。房間頻道紀錄在
+紀錄的簽署者等於封套的簽署者、紀錄的房號等於 scope 的房號、序列化後不超過協定上限
+（`ROOM_RECORD_MAX_BYTES`）時轉發；紀錄本身的簽章與時效由收件的客戶端驗證。每條已註冊
+連線的訊息額度（每分鐘 1,200 則）兩者共用。
 
 規範常數本機比對：
 

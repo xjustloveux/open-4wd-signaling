@@ -31,13 +31,29 @@ export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
 export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
 
 /**
- * 握手三型子集（點對點轉發用，扁平結構）；wire 協議另有完整型別（含 sender／target／
- * payload 包裝），provider 負責兩者互轉，故此處刻意不與 wire 同形，以免循環匯入。
+ * 房間頻道的一則簽章紀錄，以 JSON 相容的內嵌簽章形狀傳送：nonce 與簽章是正規、不補位的
+ * base64url。簽署者是送出這則 signaling 訊息的節點本身，房號等於 signaling 範圍的房號。
+ */
+export interface SignalRoomRecord {
+  payload: { readonly roomId: string } & Readonly<Record<string, unknown>>;
+  /** 毫秒 epoch。 */
+  timestamp: number;
+  signer: PeerId;
+  /** 16 位元組 nonce 的 base64url。 */
+  nonce: string;
+  /** 64 位元組 Ed25519 簽章的 base64url。 */
+  signature: string;
+}
+
+/**
+ * 點對點轉發的訊息（扁平結構）：握手三型與房間頻道紀錄。wire 協議另有完整型別（含 sender／
+ * target／payload 包裝），provider 負責兩者互轉，故此處與 wire 分屬兩個型別、不互相匯入。
  */
 export type SignalMessage =
   | { type: 'sdp-offer'; sdp: string }
   | { type: 'sdp-answer'; sdp: string }
-  | { type: 'ice-candidate'; candidate: RTCIceCandidateInit };
+  | { type: 'ice-candidate'; candidate: RTCIceCandidateInit }
+  | { type: 'room-record'; record: SignalRoomRecord };
 
 /** 解除事件訂閱的函式。 */
 export type Unsubscribe = () => void;
