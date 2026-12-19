@@ -1,27 +1,26 @@
 /**
  * 雙層 vendored 檢查：
- *  1. 本地完整性 —— 檔案 sha256 須與 MANIFEST 相符（擋手改 vendored 檔），永遠執行。
- *  2. 上游漂移 —— 抓上游原檔比對（擋上游變動）；本機取不到時警告跳過，CI 環境則失敗。
- * 以 --write 重新計算並寫回 MANIFEST 的 sha256（僅在刻意同步上游後使用）。
+ *  1. 本地完整性 —— 檔案 sha256 須與 MANIFEST 相符（擋手改 vendored 檔），且 MANIFEST 的
+ *     upstreamCommit 是 40 字元小寫十六進位提交雜湊，永遠執行。
+ *  2. 上游漂移 —— 抓 upstreamCommit 提交的上游原檔比對；本機取不到時警告跳過，CI 環境則失敗。
+ * 本檢查只讀不寫；MANIFEST 由 pnpm vendor:sync 產生。
  */
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchVendorText, formatRemoteFailures, type RemoteFailure } from './vendor-remote';
 import { sha256, type VendorManifest as Manifest } from './vendor-manifest';
+import { UPSTREAM_COMMIT_PATTERN } from './vendor-upstream-revision';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const vendorDir = join(here, '..', 'core', 'protocol', 'vendor');
-const manifestPath = join(vendorDir, 'MANIFEST.json');
+const defaultVendorDir = join(here, '..', 'core', 'protocol', 'vendor');
 
 export interface VendorOptions {
-  readonly write: boolean;
   readonly localOnly: boolean;
 }
 
 export function parseVendorOptions(argv: readonly string[]): VendorOptions {
   return {
-    write: argv.includes('--write'),
     localOnly: argv.includes('--local-only'),
   };
 }
@@ -33,27 +32,37 @@ export function shouldCheckUpstream(options: VendorOptions): boolean {
 export async function runVendorCheck(
   argv: readonly string[],
   fetchFn: typeof fetch = fetch,
+  vendorDir: string = defaultVendorDir,
 ): Promise<number> {
   const options = parseVendorOptions(argv);
+  const manifestPath = join(vendorDir, 'MANIFEST.json');
   const manifest: Manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   const isCi = process.env['CI'] === 'true';
   const failures: string[] = [];
   const remoteFailures: RemoteFailure[] = [];
+  const upstreamCommit =
+    typeof manifest.upstreamCommit === 'string' &&
+    UPSTREAM_COMMIT_PATTERN.test(manifest.upstreamCommit)
+      ? manifest.upstreamCommit
+      : undefined;
+  if (upstreamCommit === undefined) {
+    failures.push(
+      'vendored MANIFEST 的 upstreamCommit 必須是 40 字元小寫十六進位提交雜湊（由 pnpm vendor:sync 寫入）',
+    );
+  }
 
   for (const entry of manifest.files) {
     if (entry.kind === 'shim') continue;
     const local = await readFile(join(vendorDir, entry.local), 'utf8');
     const localHash = sha256(local);
 
-    if (options.write) {
-      entry.sha256 = localHash;
-    } else if (entry.sha256 !== localHash) {
+    if (entry.sha256 !== localHash) {
       failures.push(`本地完整性失敗：${entry.local}（vendored 檔不得手改）`);
       continue;
     }
 
-    if (!shouldCheckUpstream(options)) continue;
-    const rawUrl = `https://raw.githubusercontent.com/${manifest.upstreamRepo.replace('https://github.com/', '')}/${manifest.upstreamBranch}/${entry.upstream}`;
+    if (!shouldCheckUpstream(options) || upstreamCommit === undefined) continue;
+    const rawUrl = `https://raw.githubusercontent.com/${manifest.upstreamRepo.replace('https://github.com/', '')}/${upstreamCommit}/${entry.upstream}`;
     const remote = await fetchVendorText(fetchFn, rawUrl);
     if (!remote.ok) {
       remoteFailures.push(remote.failure);
@@ -61,12 +70,6 @@ export async function runVendorCheck(
     }
     if (sha256(remote.text) !== localHash)
       failures.push(`上游漂移：${entry.local} 與 ${entry.upstream} 不一致`);
-  }
-
-  if (options.write) {
-    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    console.log('MANIFEST sha256 已更新');
-    return 0;
   }
 
   if (remoteFailures.length > 0) {
