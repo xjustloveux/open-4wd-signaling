@@ -1,15 +1,16 @@
-import { RATE_LIMIT_PER_MIN } from '../../core/constants';
+import { PRESENCE_RATE_LIMIT_PER_MIN, RATE_LIMIT_PER_MIN } from '../../core/constants';
 import type { StatefulDurableObjectContext, WorkerEnv } from './env';
 import {
   consumeDurableRate,
   ensureRateLimitSchema,
   INTERNAL_AUTH_HEADER,
+  PRESENCE_BUCKET_PREFIX,
   verifyInternalAuthToken,
 } from './rate-limit';
 
-function configuredLimit(value: string | undefined): number {
+function configuredLimit(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : RATE_LIMIT_PER_MIN;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 /** 以 Durable Object 持久限流房間准入請求。 */
@@ -22,9 +23,19 @@ export class AdmissionLimiterDurableObject {
     ensureRateLimitSchema(ctx.storage.sql);
   }
 
-  /** 對單一不透明 bucket 原子消耗一次准入配額。 */
-  consume(bucket: string, limit = configuredLimit(this.env.ADMISSION_LIMIT_PER_MIN)): boolean {
+  /**
+   * 對單一不透明 bucket 原子消耗一次准入配額。未指定上限時，presence: 前綴的 bucket 取
+   * PRESENCE_RATE_LIMIT_PER_MIN，其餘取 ADMISSION_LIMIT_PER_MIN；變數未設或非正整數時取內建預設值。
+   */
+  consume(bucket: string, limit = this.limitFor(bucket)): boolean {
     return consumeDurableRate(this.ctx.storage, bucket, this.now(), limit);
+  }
+
+  /** 依 bucket 前綴選擇每分鐘上限。 */
+  private limitFor(bucket: string): number {
+    return bucket.startsWith(PRESENCE_BUCKET_PREFIX)
+      ? configuredLimit(this.env.PRESENCE_RATE_LIMIT_PER_MIN, PRESENCE_RATE_LIMIT_PER_MIN)
+      : configuredLimit(this.env.ADMISSION_LIMIT_PER_MIN, RATE_LIMIT_PER_MIN);
   }
 
   /** 驗證內部 HMAC 後處理准入限流請求。 */

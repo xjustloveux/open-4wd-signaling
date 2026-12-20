@@ -22,6 +22,23 @@ pnpm start
 Node adapter 預設監聽 8080，端點為 `/ws?room=<canonical scope>`；scope 只接受
 `room:<小寫 UUID v4>` 或 `match:<64 字元小寫 hex digest>`。
 
+`POST /presence` 查詢各 scope 是否有指定 PeerId 已註冊在線，不建立連線、不改變房間狀態：
+
+- 請求：`{"queries":[{"room":"<canonical scope>","peerId":"<PeerId>"}]}`，1–16 筆、本文最多
+  4,096 bytes；欄位只接受這兩個。
+- 回應：`200 {"present":[true,false]}`，與 `queries` 同序；只回答被問到的 PeerId 是否在線。
+- 限流：每個 IP 每分鐘 `PRESENCE_RATE_LIMIT_PER_MIN` 次（預設 30），與 `/ws` 的連線額度分開計算；
+  格式錯誤的請求不計入。
+- 失敗：`400 invalid-request`（格式不符）、`413 body-too-large`、`429 rate-limited`。Worker 另有
+  `403 client-ip-unavailable`（取不到用戶端 IP）、`503 not-configured`（未設定 `INTERNAL_HMAC_SECRET`）、
+  `503 admission-unavailable`（限流物件無法回應）與 `503 presence-unavailable`（任一房間物件無法回應）。
+
+瀏覽器跨來源呼叫：`/presence` 與選配的 `/turn-token` 回應 `OPTIONS` 預檢（`204`，
+`Access-Control-Allow-Methods: POST, OPTIONS`、`Access-Control-Allow-Headers: content-type`、
+`Access-Control-Max-Age: 7200`），預檢不計入限流、不呼叫任何內部物件；這兩個路徑的所有回應（含錯誤與
+限流）都帶 `Access-Control-Allow-Origin: *`，不帶 `Access-Control-Allow-Credentials`。`/ws` 與其他路徑
+沒有 CORS 標頭。
+
 Cloudflare Worker 本機驗證：
 
 ```sh

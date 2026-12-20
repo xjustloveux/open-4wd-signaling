@@ -12,6 +12,7 @@ import {
 } from '../../core/constants';
 import { makeIdentity, makeRegisterRaw, makeSignedSignalRaw } from '../../core/test-support';
 import type { HibernatableWebSocket, RoomDurableObjectContext, SqlCursor, SqlValue } from './env';
+import { createInternalAuthToken, INTERNAL_AUTH_HEADER } from './rate-limit';
 import { RoomDurableObject } from './room-object';
 import { parseSocketAttachment } from './socket-state';
 
@@ -386,5 +387,242 @@ describe('RoomDurableObject', () => {
           statement.startsWith('INSERT INTO room_peer'),
       ),
     ).toEqual([]);
+  });
+});
+
+describe('RoomDurableObject presence', () => {
+  const INTERNAL_SECRET = 'internal-hmac-secret';
+  const env = { INTERNAL_HMAC_SECRET: INTERNAL_SECRET };
+
+  async function presenceRequest(
+    peerId: string,
+    options: { scope?: string; token?: string; method?: string } = {},
+  ): Promise<Request> {
+    const scope = options.scope ?? SCOPE;
+    return new Request(`https://internal/presence?room=${encodeURIComponent(scope)}`, {
+      method: options.method ?? 'POST',
+      headers: {
+        'content-type': 'application/json',
+        [INTERNAL_AUTH_HEADER]:
+          options.token ??
+          (await createInternalAuthToken({
+            secret: INTERNAL_SECRET,
+            purpose: 'presence',
+            bucket: scope,
+            now: NOW,
+          })),
+      },
+      body: JSON.stringify({ peerId }),
+    });
+  }
+
+  async function roomWithHost(
+    context: MemoryContext,
+    object = new RoomDurableObject(context, env, () => NOW),
+  ): Promise<{
+    object: RoomDurableObject;
+    host: string;
+    member: string;
+  }> {
+    const host = makeIdentity(51);
+    const member = makeIdentity(52);
+    const hostSocket = new MemorySocket();
+    object.acceptSocket(hostSocket, SCOPE, 'c-host', NOW);
+    object.webSocketMessage(hostSocket, await makeRegisterRaw(host, SCOPE, NOW));
+    const memberSocket = new MemorySocket();
+    object.acceptSocket(memberSocket, SCOPE, 'c-member', NOW);
+    object.webSocketMessage(memberSocket, await makeRegisterRaw(member, SCOPE, NOW));
+    return { object, host: host.peerId, member: member.peerId };
+  }
+
+  it('answers whether the asked PeerId is registered, without the member list', async () => {
+    const { object, host, member } = await roomWithHost(new MemoryContext());
+
+    const hostAnswer = await object.fetch(await presenceRequest(host));
+    expect(hostAnswer.status).toBe(200);
+    expect(await hostAnswer.json()).toEqual({ present: true });
+    const memberAnswer = await object.fetch(await presenceRequest(member));
+    expect(await memberAnswer.json()).toEqual({ present: true });
+    const absent = await object.fetch(await presenceRequest(makeIdentity(53).peerId));
+    expect(await absent.json()).toEqual({ present: false });
+  });
+
+  it('answers from the state restored after wake', async () => {
+    const context = new MemoryContext();
+    const { host } = await roomWithHost(context);
+    const woken = new RoomDurableObject(context, env, () => NOW);
+    expect(await (await woken.fetch(await presenceRequest(host))).json()).toEqual({
+      present: true,
+    });
+  });
+
+  it('does not count a connection that has not registered', async () => {
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, env, () => NOW);
+    object.acceptSocket(new MemorySocket(), SCOPE, 'c-pending', NOW);
+    expect(
+      await (await object.fetch(await presenceRequest(makeIdentity(54).peerId))).json(),
+    ).toEqual({ present: false });
+  });
+
+  it('answers false for a room without connections', async () => {
+    const object = new RoomDurableObject(new MemoryContext(), env, () => NOW);
+    expect(
+      await (await object.fetch(await presenceRequest(makeIdentity(55).peerId))).json(),
+    ).toEqual({ present: false });
+  });
+
+  it('reads without SQL statements, alarm changes, accepted sockets or sent messages', async () => {
+    const context = new MemoryContext();
+    const { object, host } = await roomWithHost(context);
+    const statements = context.sqlStatements.length;
+    const alarm = context.alarmTime;
+    const sockets = context.sockets.length;
+    const sent = context.sockets.map((socket) => socket.sent.length);
+
+    await object.fetch(await presenceRequest(host));
+
+    expect(context.sqlStatements.length).toBe(statements);
+    expect(context.alarmTime).toBe(alarm);
+    expect(context.sockets.length).toBe(sockets);
+    expect(context.sockets.map((socket) => socket.sent.length)).toEqual(sent);
+  });
+
+  it('runs no SQL statement and schedules no alarm for a query on a never-created room', async () => {
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, env, () => NOW);
+
+    const response = await object.fetch(await presenceRequest(makeIdentity(58).peerId));
+
+    expect(await response.json()).toEqual({ present: false });
+    expect(context.sqlStatements).toEqual([]);
+    expect(context.alarmTime).toBeNull();
+  });
+
+  it('accepts connections after a query with the same messages, SQL and alarm as without one', async () => {
+    const queried = new MemoryContext();
+    const queriedObject = new RoomDurableObject(queried, env, () => NOW);
+    await queriedObject.fetch(await presenceRequest(makeIdentity(51).peerId));
+    const queriedRoom = await roomWithHost(queried, queriedObject);
+    const plain = new MemoryContext();
+    const plainRoom = await roomWithHost(plain);
+
+    expect(queriedRoom.host).toBe(plainRoom.host);
+    expect(queried.sockets.map((socket) => socket.sent)).toEqual(
+      plain.sockets.map((socket) => socket.sent),
+    );
+    expect(queried.sqlStatements).toEqual(plain.sqlStatements);
+    expect(queried.alarmTime).toBe(plain.alarmTime);
+    expect(
+      await (await queriedObject.fetch(await presenceRequest(queriedRoom.host))).json(),
+    ).toEqual({ present: true });
+  });
+
+  it('creates the tables and deletes expired nonces when it accepts the first connection', () => {
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, env, () => NOW);
+
+    object.acceptSocket(new MemorySocket(), SCOPE, 'c-first', NOW);
+
+    expect(context.sqlStatements[0]).toMatch(/^CREATE TABLE IF NOT EXISTS room_peer/);
+    expect(context.sqlStatements).toContain('DELETE FROM register_nonce WHERE expires_at < ?');
+    expect(context.alarmTime).toBeGreaterThan(NOW);
+  });
+
+  it('creates the tables once per instance across later connections and messages', async () => {
+    const context = new MemoryContext();
+    await roomWithHost(context);
+
+    expect(
+      context.sqlStatements.filter((statement) =>
+        statement.startsWith('CREATE TABLE IF NOT EXISTS room_peer'),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('creates the tables and deletes expired nonces when an alarm reaches an instance without connections', async () => {
+    const context = new MemoryContext();
+    await roomWithHost(context);
+    const countNonces = (): unknown =>
+      context.storage.sql.exec('SELECT COUNT(*) AS n FROM register_nonce').toArray();
+    expect(countNonces()).toEqual([{ n: 2 }]);
+    context.sockets.length = 0;
+    const later = NOW + 24 * 60 * 60 * 1000;
+    const woken = new RoomDurableObject(context, env, () => later);
+    const before = context.sqlStatements.length;
+
+    woken.alarm();
+
+    const statements = context.sqlStatements.slice(before);
+    expect(statements[0]).toMatch(/^CREATE TABLE IF NOT EXISTS room_peer/);
+    expect(statements).toContain('DELETE FROM register_nonce WHERE expires_at < ?');
+    expect(countNonces()).toEqual([{ n: 0 }]);
+  });
+
+  it('rejects a request without a valid internal token', async () => {
+    const { object, host } = await roomWithHost(new MemoryContext());
+    const response = await object.fetch(await presenceRequest(host, { token: 'v1.1.invalid' }));
+    expect(response.status).toBe(403);
+  });
+
+  it('rejects a token issued for another room scope', async () => {
+    const { object, host } = await roomWithHost(new MemoryContext());
+    const otherScope = 'room:123e4567-e89b-42d3-b456-426614174001';
+    const request = await presenceRequest(host);
+    request.headers.set(
+      INTERNAL_AUTH_HEADER,
+      await createInternalAuthToken({
+        secret: INTERNAL_SECRET,
+        purpose: 'presence',
+        bucket: otherScope,
+        now: NOW,
+      }),
+    );
+    expect((await object.fetch(request)).status).toBe(403);
+  });
+
+  it('rejects a scope that differs from the room it serves', async () => {
+    const { object, host } = await roomWithHost(new MemoryContext());
+    const response = await object.fetch(
+      await presenceRequest(host, { scope: 'room:123e4567-e89b-42d3-b456-426614174001' }),
+    );
+    expect(response.status).toBe(409);
+  });
+
+  it.each([
+    ['not JSON', '{'],
+    ['null', 'null'],
+    ['an empty PeerId', JSON.stringify({ peerId: '' })],
+    ['a non-string PeerId', JSON.stringify({ peerId: 7 })],
+    ['an extra field', JSON.stringify({ peerId: 'z-peer', extra: 1 })],
+  ])('rejects a body with %s', async (_name, body) => {
+    const { object } = await roomWithHost(new MemoryContext());
+    const request = new Request(`https://internal/presence?room=${encodeURIComponent(SCOPE)}`, {
+      method: 'POST',
+      headers: {
+        [INTERNAL_AUTH_HEADER]: await createInternalAuthToken({
+          secret: INTERNAL_SECRET,
+          purpose: 'presence',
+          bucket: SCOPE,
+          now: NOW,
+        }),
+      },
+      body,
+    });
+    expect((await object.fetch(request)).status).toBe(400);
+  });
+
+  it('rejects a non-canonical scope even with a token issued for it', async () => {
+    const object = new RoomDurableObject(new MemoryContext(), env, () => NOW);
+    const response = await object.fetch(
+      await presenceRequest(makeIdentity(57).peerId, { scope: 'lobby' }),
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it('is unavailable when the internal secret is not configured', async () => {
+    const object = new RoomDurableObject(new MemoryContext(), {}, () => NOW);
+    const response = await object.fetch(await presenceRequest(makeIdentity(56).peerId));
+    expect(response.status).toBe(503);
   });
 });

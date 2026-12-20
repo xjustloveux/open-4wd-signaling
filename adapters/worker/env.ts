@@ -59,6 +59,7 @@ export interface WorkerEnv {
   readonly TURN_SHARED_SECRET?: string;
   readonly TURN_URLS?: string;
   readonly TURN_RATE_LIMIT_PER_MIN?: string;
+  readonly PRESENCE_RATE_LIMIT_PER_MIN?: string;
   readonly ROOMS?: DurableObjectNamespace;
   readonly ADMISSION?: DurableObjectNamespace;
   readonly TOKEN_ISSUERS?: DurableObjectNamespace;

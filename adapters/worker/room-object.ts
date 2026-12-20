@@ -3,6 +3,7 @@ import {
   MESSAGE_RATE_LIMIT_PER_MIN,
   TIMESTAMP_TOLERANCE_MS,
 } from '../../core/constants';
+import { isPeerRegistered } from '../../core/presence';
 import { checkRate } from '../../core/rate-limit';
 import { step, type Effect } from '../../core/room';
 import {
@@ -15,6 +16,7 @@ import {
 } from '../../core/state';
 import { isSignalingScope, type PeerId, type Timestamp } from '../../core/protocol';
 import type { HibernatableWebSocket, RoomDurableObjectContext, WorkerEnv } from './env';
+import { INTERNAL_AUTH_HEADER, verifyInternalAuthToken } from './rate-limit';
 import { parseSocketAttachment, type SocketAttachment } from './socket-state';
 
 interface PeerRow extends Record<string, unknown> {
@@ -79,21 +81,38 @@ export class RoomDurableObject {
   private readonly sockets = new Map<ConnId, HibernatableWebSocket>();
   /** 保存目前房間狀態；尚無有效連線時為空值。 */
   private state: RoomState | null = null;
+  /** 本行程是否已建立資料表並從持久狀態恢復房間。 */
+  private storageReady = false;
 
+  /** 喚醒時已有 WebSocket 才立即恢復房間；沒有連線的 instance 等到第一次需要儲存時才建立資料表。 */
   constructor(
     private readonly ctx: RoomDurableObjectContext,
     readonly env: WorkerEnv,
     private readonly now: () => number = Date.now,
   ) {
+    if (this.ctx.getWebSockets().length > 0) this.ensureStorage();
+  }
+
+  /**
+   * 儲存路徑的唯一入口：每個行程第一次呼叫時建立資料表、清理過期 nonce、恢復房間狀態並排程 alarm，
+   * 之後的呼叫不做任何事。建構子（喚醒時已有連線）、接受連線與 alarm 呼叫本入口；
+   * 房間狀態只在本入口或接受連線之後出現，訊息與關閉處理在房間狀態為空值時直接返回，
+   * 所以兩者寫入 SQL 時資料表已經建立。
+   */
+  private ensureStorage(): void {
+    if (this.storageReady) return;
     this.createSchema();
     this.restore();
+    this.storageReady = true;
     this.scheduleAlarm();
   }
 
-  /** 驗證 WebSocket upgrade 與房間 scope 後接受新連線。 */
+  /** 處理 Worker 轉來的在線查詢；其餘請求驗證 WebSocket upgrade 與房間 scope 後接受新連線。 */
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const scope = url.searchParams.get('room');
+    if (request.method === 'POST' && url.pathname === '/presence')
+      return this.answerPresence(request, scope);
     if (
       request.method !== 'GET' ||
       request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
@@ -112,6 +131,43 @@ export class RoomDurableObject {
       status: 101,
       webSocket: client,
     } as ResponseInit & { webSocket: HibernatableWebSocket });
+  }
+
+  /**
+   * 回答指定 PeerId 是否在本房間的已註冊名單內：驗證以房間 scope 為 bucket 的內部 presence 權杖後，
+   * 只讀記憶體內的房間狀態，不接受連線、不執行 SQL、不排 alarm、不送訊息；
+   * 沒有連線的 instance 回答查詢時不建立資料表。
+   */
+  private async answerPresence(request: Request, scope: string | null): Promise<Response> {
+    const secret = this.env.INTERNAL_HMAC_SECRET;
+    if (secret === undefined || secret === '')
+      return Response.json({ error: 'not-configured' }, { status: 503 });
+    if (scope === null || !isSignalingScope(scope))
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    if (
+      !(await verifyInternalAuthToken({
+        token: request.headers.get(INTERNAL_AUTH_HEADER),
+        secret,
+        purpose: 'presence',
+        bucket: scope,
+        now: this.now(),
+      }))
+    )
+      return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (this.state !== null && this.state.room !== scope)
+      return Response.json({ error: 'scope-mismatch' }, { status: 409 });
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    }
+    if (body === null || Object.keys(body as object).length !== 1)
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    const peerId = (body as { peerId?: unknown }).peerId;
+    if (typeof peerId !== 'string' || peerId.length === 0)
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    return Response.json({ present: isPeerRegistered(this.state, peerId as PeerId) });
   }
 
   /**
@@ -135,6 +191,7 @@ export class RoomDurableObject {
       socket.close(CLOSE_POLICY_VIOLATION, ERR_REGISTER_REJECTED);
       return;
     }
+    this.ensureStorage();
 
     const attachment: SocketAttachment = {
       version: 1,
@@ -201,6 +258,7 @@ export class RoomDurableObject {
 
   /** Cloudflare alarm handler：喚醒後執行核心 tick，回收未註冊或失聯的連線。 */
   alarm(): void {
+    this.ensureStorage();
     if (this.state === null) return;
     const now = this.now() as Timestamp;
     const before = this.state;

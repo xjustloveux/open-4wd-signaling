@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { describe, expect, it } from 'vitest';
-import { TURN_TOKEN_PURPOSE } from '../../core/constants';
+import { PRESENCE_RATE_LIMIT_PER_MIN, TURN_TOKEN_PURPOSE } from '../../core/constants';
 import { buildRegisterProof, type RegisterProof, type Signature } from '../../core/protocol';
 import { makeIdentity } from '../../core/test-support';
 import type {
@@ -123,6 +123,35 @@ describe('AdmissionLimiterDurableObject', () => {
     );
     expect(woken.consume('bucket-a', 2)).toBe(false);
     expect(woken.consume('bucket-b', 2)).toBe(true);
+  });
+
+  it('counts presence buckets against PRESENCE_RATE_LIMIT_PER_MIN and connection buckets against ADMISSION_LIMIT_PER_MIN', () => {
+    const limiter = new AdmissionLimiterDurableObject(
+      new MemoryContext(),
+      {
+        INTERNAL_HMAC_SECRET: INTERNAL_SECRET,
+        ADMISSION_LIMIT_PER_MIN: '3',
+        PRESENCE_RATE_LIMIT_PER_MIN: '1',
+      },
+      () => NOW,
+    );
+    expect(limiter.consume('presence:bucket-a')).toBe(true);
+    expect(limiter.consume('presence:bucket-a')).toBe(false);
+    expect(limiter.consume('bucket-a')).toBe(true);
+    expect(limiter.consume('bucket-a')).toBe(true);
+    expect(limiter.consume('bucket-a')).toBe(true);
+    expect(limiter.consume('bucket-a')).toBe(false);
+  });
+
+  it('uses the built-in presence default when PRESENCE_RATE_LIMIT_PER_MIN is absent', () => {
+    const limiter = new AdmissionLimiterDurableObject(
+      new MemoryContext(),
+      { INTERNAL_HMAC_SECRET: INTERNAL_SECRET, ADMISSION_LIMIT_PER_MIN: '1' },
+      () => NOW,
+    );
+    for (let index = 0; index < PRESENCE_RATE_LIMIT_PER_MIN; index += 1)
+      expect(limiter.consume('presence:bucket-a')).toBe(true);
+    expect(limiter.consume('presence:bucket-a')).toBe(false);
   });
 
   it('requires a front-worker HMAC token on its fetch boundary', async () => {

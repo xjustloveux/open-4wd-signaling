@@ -22,7 +22,7 @@
 - custom domain 與 route；
 - `INTERNAL_HMAC_SECRET`；
 - 選配的 `TURN_SHARED_SECRET`、`TURN_URLS`；
-- `ADMISSION_LIMIT_PER_MIN`、`TURN_RATE_LIMIT_PER_MIN` 等正式限流值；
+- `ADMISSION_LIMIT_PER_MIN`、`TURN_RATE_LIMIT_PER_MIN`、`PRESENCE_RATE_LIMIT_PER_MIN` 等正式限流值；
 - GitHub Environment 或其他發布系統的人工核准與保護規則。
 
 公版 `wrangler.jsonc` 不寫入 account、route、custom domain 或 zone 綁定。
@@ -34,6 +34,28 @@
 TURN 選配值必須成對設定：secret `TURN_SHARED_SECRET` 與 variable `TURN_URLS`；workflow
 會把兩者注入 Worker binding，避免只存在 runner shell。預設使用 workers.dev；自訂網域在
 Cloudflare Dashboard 設定，無需修改 `wrangler.jsonc`。
+
+## 在線查詢 `POST /presence`
+
+Worker 入口邊讀邊累計本文位元組數，超過 4,096 bytes 即停止讀取並回 413；再檢查格式（1–16 筆
+`{room, peerId}`、scope 為 canonical）後，以 `presence:` 前綴的 IP 限流 bucket 經 `ADMISSION`
+物件計數，額度為 `PRESENCE_RATE_LIMIT_PER_MIN`（每分鐘，預設 30），與 `/ws` 的
+`ADMISSION_LIMIT_PER_MIN` 分開。通過後以 `INTERNAL_HMAC_SECRET` 簽發的內部 token 同時詢問各筆
+查詢對應的 `ROOMS` 物件；房間物件只讀
+記憶體內的成員名冊，回答該 PeerId 是否已註冊，作答時不執行 SQL、不接受連線、不排程 alarm、不廣播。
+喚醒時沒有連線的房間物件到第一次接受連線或 alarm 才建立資料表；喚醒時已有連線的房間物件照常從
+SQLite 恢復名冊。所有房間都回答時回
+`200 {"present":[...]}`；任一房間物件無法回應時整批回 `503 presence-unavailable`，限流物件無法
+回應時回 `503 admission-unavailable`。
+
+### 瀏覽器跨來源呼叫
+
+`/presence` 與 `/turn-token` 的 `OPTIONS` 預檢由 Worker 入口直接回 `204`（`Access-Control-Allow-Methods:
+POST, OPTIONS`、`Access-Control-Allow-Headers: content-type`、`Access-Control-Max-Age: 7200`），不經
+`ADMISSION` 計數、不呼叫任何 Durable Object；TURN 未設定時預檢同樣回 `204`，之後的 `POST` 回 `404`。
+這兩個路徑的所有回應（含 4xx／5xx、限流與 `TOKEN_ISSUERS` 物件回傳的回應）都帶
+`Access-Control-Allow-Origin: *`，不帶 `Access-Control-Allow-Credentials`。`/turn-token` 的請求本文同樣
+邊讀邊累計，超過 4,096 bytes 即停止讀取並回 413。`/ws` 與其他路徑沒有 CORS 標頭。
 
 ## 社群自架
 

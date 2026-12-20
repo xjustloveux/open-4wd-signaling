@@ -11,10 +11,13 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import {
   ERR_REGISTER_REJECTED,
   MESSAGE_RATE_LIMIT_PER_MIN,
+  PRESENCE_MAX_BODY_BYTES,
   RATE_LIMIT_WINDOW_MS,
   TIMESTAMP_TOLERANCE_MS,
   TURN_TOKEN_PURPOSE,
 } from '../../core/constants';
+import { CORS_PATHS, CORS_PREFLIGHT_HEADERS, CORS_RESPONSE_HEADERS } from '../../core/cors';
+import { isPeerRegistered, parsePresenceRequest } from '../../core/presence';
 import { isSignalingScope, verifyRegisterProof } from '../../core/protocol';
 import { checkRate, type RateWindow } from '../../core/rate-limit';
 import { step, type Effect, type Input } from '../../core/room';
@@ -30,16 +33,16 @@ const MAX_MESSAGE_BYTES = 256 * 1024;
 // /turn-token 請求體上限；正常請求（peerId＋proof）遠小於此，超限即中止不再收。
 const MAX_TURN_BODY_BYTES = 4_096;
 
-type TurnBodyResult = { ok: true; text: string } | { ok: false; overLimit: boolean };
+type BodyResult = { ok: true; text: string } | { ok: false; overLimit: boolean };
 
-/** 讀 /turn-token 請求體：逾上限即停止累積並回報超限，由呼叫端回 413 後切斷連線。 */
-function readTurnBody(request: IncomingMessage): Promise<TurnBodyResult> {
+/** 讀請求體：逾 maxBytes 即停止累積並回報超限，由呼叫端回 413 後切斷連線。 */
+function readBody(request: IncomingMessage, maxBytes: number): Promise<BodyResult> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let total = 0;
     request.on('data', (chunk: Buffer) => {
       total += chunk.byteLength;
-      if (total > MAX_TURN_BODY_BYTES) {
+      if (total > maxBytes) {
         request.pause();
         resolve({ ok: false, overLimit: true });
         return;
@@ -87,6 +90,7 @@ export function createServer(config: ServerConfig): RunningServer {
   const rateWindows = new Map<string, RateWindow>();
   const messageWindows = new Map<ConnId, RateWindow>();
   const turnTokenWindows = new Map<string, RateWindow>();
+  const presenceWindows = new Map<string, RateWindow>();
   /** 已受理的 /turn-token 證明 nonce：key＝`${peerId}:${nonce}`、值＝證明時戳（供 tick 剪枝） */
   const turnTokenNonces = new Map<string, number>();
   let nextConnId = 0;
@@ -106,11 +110,8 @@ export function createServer(config: ServerConfig): RunningServer {
       response.writeHead(400).end();
       return;
     }
-    if (turn !== null && request.method === 'POST' && url.pathname === '/turn-token') {
-      void handleTurnToken(request, response, turn).catch(() => {
-        if (!response.headersSent) response.writeHead(500).end();
-        else response.destroy();
-      });
+    if (CORS_PATHS.has(url.pathname)) {
+      routeCorsPath(request, response, url.pathname);
       return;
     }
     response.writeHead(404).end();
@@ -126,12 +127,42 @@ export function createServer(config: ServerConfig): RunningServer {
     return request.socket.remoteAddress ?? 'unknown';
   };
 
+  /**
+   * CORS 路徑：每個回應（含錯誤與限流）先帶 CORS 回應標頭；OPTIONS 預檢直接回 204、不計入限流；
+   * POST 交給對應端點，TURN 未設定時與其他方法同樣回 404。
+   */
+  const routeCorsPath = (
+    request: IncomingMessage,
+    response: ServerResponse,
+    pathname: string,
+  ): void => {
+    for (const [name, value] of Object.entries(CORS_RESPONSE_HEADERS))
+      response.setHeader(name, value);
+    if (request.method === 'OPTIONS') {
+      response.writeHead(204, CORS_PREFLIGHT_HEADERS).end();
+      return;
+    }
+    let handled: Promise<void> | null = null;
+    if (request.method === 'POST' && pathname === '/presence')
+      handled = handlePresence(request, response);
+    else if (request.method === 'POST' && turn !== null)
+      handled = handleTurnToken(request, response, turn);
+    if (handled === null) {
+      response.writeHead(404).end();
+      return;
+    }
+    void handled.catch(() => {
+      if (!response.headersSent) response.writeHead(500).end();
+      else response.destroy();
+    });
+  };
+
   const handleTurnToken = async (
     request: IncomingMessage,
     response: ServerResponse,
     turnConfig: { secret: string; urls: string[] },
   ): Promise<void> => {
-    const body = await readTurnBody(request);
+    const body = await readBody(request, MAX_TURN_BODY_BYTES);
     if (!body.ok) {
       // 超限＝回 413 後即刻切斷（early-abort，不收剩餘 bytes）；讀取中斷則無從回應
       if (body.overLimit) response.writeHead(413).end(() => request.destroy());
@@ -171,6 +202,39 @@ export function createServer(config: ServerConfig): RunningServer {
         urls: turnConfig.urls,
       }),
     );
+  };
+
+  /**
+   * POST /presence：請求體與格式合格後以 presenceWindows 對來源 IP 計數一次，回傳與 queries 同序、
+   * 指定 PeerId 是否在該房間已註冊名單內的布林陣列；只讀房間狀態。
+   */
+  const handlePresence = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> => {
+    const body = await readBody(request, PRESENCE_MAX_BODY_BYTES);
+    if (!body.ok) {
+      if (body.overLimit)
+        response
+          .writeHead(413, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ error: 'body-too-large' }), () => request.destroy());
+      return;
+    }
+    const queries = parsePresenceRequest(body.text);
+    if (queries === null) {
+      respondJson(response, 400, { error: 'invalid-request' });
+      return;
+    }
+    const ip = clientIp(request);
+    const rate = checkRate(presenceWindows.get(ip), Date.now(), config.presenceRateLimitPerMin);
+    presenceWindows.set(ip, rate.window);
+    if (!rate.allowed) {
+      respondJson(response, 429, { error: 'rate-limited' });
+      return;
+    }
+    respondJson(response, 200, {
+      present: queries.map((query) => isPeerRegistered(rooms.get(query.room), query.peerId)),
+    });
   };
 
   const apply = (room: string, input: Input): void => {
@@ -253,6 +317,8 @@ export function createServer(config: ServerConfig): RunningServer {
       if (now - window.windowStart > RATE_LIMIT_WINDOW_MS) rateWindows.delete(ip);
     for (const [ip, window] of turnTokenWindows)
       if (now - window.windowStart > RATE_LIMIT_WINDOW_MS) turnTokenWindows.delete(ip);
+    for (const [ip, window] of presenceWindows)
+      if (now - window.windowStart > RATE_LIMIT_WINDOW_MS) presenceWindows.delete(ip);
     // 逾時戳容忍窗的 nonce 不可能再通過驗證，重放去重表可安全剪枝
     for (const [nonceId, timestamp] of turnTokenNonces)
       if (now - timestamp > TIMESTAMP_TOLERANCE_MS) turnTokenNonces.delete(nonceId);
