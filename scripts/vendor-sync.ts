@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,10 +7,13 @@ import {
   type VendorEntry as Entry,
   type VendorManifest as Manifest,
 } from './vendor-manifest';
+import { readCommittedUpstream, type GitRunner } from './vendor-upstream-revision';
 
 export interface SyncVendorOptions {
   readonly repoRoot: string;
   readonly upstreamRoot: string;
+  /** 讀取上游工作區狀態、HEAD 與提交內容的 git 執行方式；預設為本機 `git`。 */
+  readonly git?: GitRunner;
 }
 
 const canonicalPath = (path: string): string =>
@@ -34,24 +38,30 @@ export async function syncVendor(
     (entry): entry is Entry & { upstream: string } =>
       entry.kind === 'vendored' && entry.upstream !== null,
   );
-  const sources: { entry: Entry & { upstream: string }; bytes: Buffer }[] = [];
   const missing: string[] = [];
+  const relatives: string[] = [];
 
   for (const entry of vendored) {
     if (!entry.upstream.startsWith(manifest.upstreamSrcRoot)) {
       throw new Error(`上游路徑 ${entry.upstream} 不在宣告的 ${manifest.upstreamSrcRoot} 根目錄下`);
     }
     const relative = entry.upstream.slice(manifest.upstreamSrcRoot.length);
-    try {
-      sources.push({ entry, bytes: await readFile(join(options.upstreamRoot, relative)) });
-    } catch {
-      missing.push(entry.upstream);
-    }
+    relatives.push(relative);
+    if (!existsSync(join(options.upstreamRoot, relative))) missing.push(entry.upstream);
   }
 
   if (missing.length > 0) {
     throw new Error(`閉包缺檔：${missing.join(', ')}；中止同步且未寫入任何檔案`);
   }
+  const upstream = await readCommittedUpstream({
+    cwd: options.upstreamRoot,
+    paths: relatives,
+    ...(options.git === undefined ? {} : { git: options.git }),
+  });
+  const sources = vendored.map((entry, index) => ({
+    entry,
+    bytes: upstream.files.get(relatives[index]!)!,
+  }));
 
   const manifestLocals = new Set(
     manifest.files.map((entry) => canonicalPath(resolve(vendorRoot, entry.local))),
@@ -91,7 +101,13 @@ export async function syncVendor(
     await writeFile(destination, source.bytes);
     source.entry.sha256 = sha256(source.bytes);
   }
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  const written: Manifest = {
+    upstreamRepo: manifest.upstreamRepo,
+    upstreamCommit: upstream.commit,
+    upstreamSrcRoot: manifest.upstreamSrcRoot,
+    files: manifest.files,
+  };
+  await writeFile(manifestPath, `${JSON.stringify(written, null, 2)}\n`, 'utf8');
   return { copied: sources.length, manifestPath };
 }
 
