@@ -1,7 +1,7 @@
 {
   "README.md": {
-    "ast_hash": "cbf79bae7040ed10e4552167da095e6b",
-    "semantic_hash": "cbf79bae7040ed10e4552167da095e6b"
+    "ast_hash": "172cd12a53639b9587740db772487c35",
+    "semantic_hash": "172cd12a53639b9587740db772487c35"
   },
   "adapters/node/config.spec.ts": {
     "ast_hash": "4f349db2bb2efbe06e855a246eb24dfa",
@@ -28,36 +28,40 @@
     "semantic_hash": "8921ae28a42e8cee907d84a2c7b8e3ba"
   },
   "adapters/worker/admission-object.ts": {
-    "ast_hash": "92a225e4d68cfbb9dee22bcc5b8f34b2",
-    "semantic_hash": "92a225e4d68cfbb9dee22bcc5b8f34b2"
+    "ast_hash": "d1255cbd91ff0972638b8436aa2776f3",
+    "semantic_hash": "d1255cbd91ff0972638b8436aa2776f3"
   },
   "adapters/worker/env.ts": {
-    "ast_hash": "837eb5afb1e5e1985b116c3071d29aa1",
-    "semantic_hash": "837eb5afb1e5e1985b116c3071d29aa1"
+    "ast_hash": "1fa2d4ebc0e1698c9207067ef240b3e6",
+    "semantic_hash": "1fa2d4ebc0e1698c9207067ef240b3e6"
   },
   "adapters/worker/rate-limit.ts": {
     "ast_hash": "c382cfcc492e200a3ef120cbb7f7f5fe",
     "semantic_hash": "c382cfcc492e200a3ef120cbb7f7f5fe"
   },
   "adapters/worker/room-object.spec.ts": {
-    "ast_hash": "519a67a2192be189005305b5e97a460b",
-    "semantic_hash": "519a67a2192be189005305b5e97a460b"
+    "ast_hash": "03ff31a397192e64ecdf77be8d42b065",
+    "semantic_hash": "03ff31a397192e64ecdf77be8d42b065"
   },
   "adapters/worker/room-object.ts": {
-    "ast_hash": "3c084ff577060174770569eb246215fe",
-    "semantic_hash": "3c084ff577060174770569eb246215fe"
+    "ast_hash": "64ed68d20d292bac951e756509832193",
+    "semantic_hash": "64ed68d20d292bac951e756509832193"
   },
   "adapters/worker/security-objects.spec.ts": {
-    "ast_hash": "6b49941134c6bd89122749c0a036465b",
-    "semantic_hash": "6b49941134c6bd89122749c0a036465b"
+    "ast_hash": "f92749eee8c219fe1c519523d416f5e9",
+    "semantic_hash": "f92749eee8c219fe1c519523d416f5e9"
   },
   "adapters/worker/socket-state.ts": {
     "ast_hash": "4c081cf7ab1d4a7dbfdb32b8ccb29d7b",
     "semantic_hash": "4c081cf7ab1d4a7dbfdb32b8ccb29d7b"
   },
+  "adapters/worker/storage-cleanup.ts": {
+    "ast_hash": "2c1b820944caceadc78dbfe8a7ffa96e",
+    "semantic_hash": "2c1b820944caceadc78dbfe8a7ffa96e"
+  },
   "adapters/worker/token-object.ts": {
-    "ast_hash": "d12f57f7e12d3547b8239a7c718e1207",
-    "semantic_hash": "d12f57f7e12d3547b8239a7c718e1207"
+    "ast_hash": "7a36c4545fb895a1874ab44840246376",
+    "semantic_hash": "7a36c4545fb895a1874ab44840246376"
   },
   "adapters/worker/worker-configuration.d.ts": {
     "ast_hash": "fcffbe77493775e8f36365beee62b423",
@@ -224,8 +228,8 @@
     "semantic_hash": "7762c1f106e18e6063f923a5fbc3770b"
   },
   "deploy/cloudflare/README.md": {
-    "ast_hash": "c8a28e1e1a44ba321b58eb83b1357e8c",
-    "semantic_hash": "c8a28e1e1a44ba321b58eb83b1357e8c"
+    "ast_hash": "bf261d099dbfaffb9fb87f511ef6abff",
+    "semantic_hash": "bf261d099dbfaffb9fb87f511ef6abff"
   },
   "deploy/cloudflare/worker.e2e.spec.ts": {
     "ast_hash": "2085305c62ecc033e568270dc625c6ea",
