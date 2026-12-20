@@ -48,7 +48,9 @@ pnpm worker:dry-run
 ```
 
 Worker 使用 SQLite-backed Durable Objects 保存短期成員順序、限流與 replay nonce，不保存
-SDP／ICE 與房間頻道紀錄。完整 Cloudflare 操作與營運者責任見
+SDP／ICE 與房間頻道紀錄。房間物件在沒有連線且所有 nonce 到期後、准入限流與 TURN 憑證簽發物件在最晚
+的 bucket 或 nonce 到期後清空整個物件儲存。
+完整 Cloudflare 操作與營運者責任見
 [deploy/cloudflare/README.md](deploy/cloudflare/README.md)。
 
 ## 規格與架構

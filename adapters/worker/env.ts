@@ -16,11 +16,13 @@ export interface DurableObjectSqlStorage {
   exec<T extends Record<string, unknown>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;
 }
 
-/** 定義具同步交易與 alarm 的 Durable Object 儲存介面。 */
+/** 定義具同步交易、alarm 與整體清空的 Durable Object 儲存介面。 */
 export interface DurableObjectStorage {
   readonly sql: DurableObjectSqlStorage;
   transactionSync<T>(callback: () => T): T;
   setAlarm(scheduledTime: number): Promise<void>;
+  deleteAlarm(): Promise<void>;
+  deleteAll(): Promise<void>;
 }
 
 /** 定義 Cloudflare 可休眠 WebSocket 所需的最小操作。 */

@@ -14,8 +14,10 @@ import {
   opaqueBucket,
   verifyInternalAuthToken,
 } from './rate-limit';
+import { clearStorageWhenExpired, scheduleStorageCleanup } from './storage-cleanup';
 
 const MAX_BODY_BYTES = 4_096;
+const ISSUER_TABLES = ['rate_bucket', 'turn_nonce'] as const;
 
 interface ReplayRow extends Record<string, unknown> {
   present: number;
@@ -35,13 +37,39 @@ function configuredLimit(value: string | undefined): number {
 
 /** 以持久重放防護與限流簽發短效 TURN 憑證。 */
 export class TokenIssuerDurableObject {
+  /** 限流與 nonce 資料表是否已建立；行程啟動與儲存清空之後為 false。 */
+  private schemaReady = false;
+  /** 本行程是否已排程儲存收尾 alarm。 */
+  private cleanupScheduled = false;
+
   constructor(
     private readonly ctx: StatefulDurableObjectContext,
     private readonly env: WorkerEnv,
     private readonly now: () => number = Date.now,
   ) {
-    ensureRateLimitSchema(ctx.storage.sql);
-    ctx.storage.sql.exec(`
+    this.ensureSchema();
+  }
+
+  /**
+   * Cloudflare alarm handler：刪除到期 nonce 與 bucket；還有列時重排收尾 alarm，
+   * 沒有列時清空整個物件儲存，下一次簽發重新建立資料表。
+   */
+  async alarm(): Promise<void> {
+    this.ensureSchema();
+    const cleared = await clearStorageWhenExpired(this.ctx.storage, ISSUER_TABLES, this.now());
+    this.schemaReady = !cleared;
+    this.cleanupScheduled = !cleared;
+  }
+
+  /**
+   * 本行程還沒建立資料表時（行程第一次呼叫，或儲存清空之後）建立限流與 nonce 資料表，
+   * 其餘呼叫不做任何事。
+   */
+  private ensureSchema(): void {
+    if (this.schemaReady) return;
+    const sql = this.ctx.storage.sql;
+    ensureRateLimitSchema(sql);
+    sql.exec(`
       CREATE TABLE IF NOT EXISTS turn_nonce (
         signer_hash TEXT NOT NULL,
         nonce_hex TEXT NOT NULL,
@@ -49,7 +77,8 @@ export class TokenIssuerDurableObject {
         PRIMARY KEY (signer_hash, nonce_hex)
       )
     `);
-    ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS turn_nonce_expiry ON turn_nonce(expires_at)');
+    sql.exec('CREATE INDEX IF NOT EXISTS turn_nonce_expiry ON turn_nonce(expires_at)');
+    this.schemaReady = true;
   }
 
   /** 驗證內部授權與用戶證明後簽發 TURN 憑證。 */
@@ -92,6 +121,7 @@ export class TokenIssuerDurableObject {
 
     const signerHash = await opaqueBucket(internalSecret, 'peer', body.peerId);
     const limit = configuredLimit(this.env.TURN_RATE_LIMIT_PER_MIN);
+    this.ensureSchema();
     const outcome = this.ctx.storage.transactionSync<'ok' | 'replay' | 'rate-limited'>(() => {
       this.ctx.storage.sql.exec('DELETE FROM turn_nonce WHERE expires_at < ?', now);
       this.ctx.storage.sql.exec('DELETE FROM rate_bucket WHERE expires_at < ?', now);
@@ -117,6 +147,10 @@ export class TokenIssuerDurableObject {
       );
       return 'ok';
     });
+    if (!this.cleanupScheduled) {
+      scheduleStorageCleanup(this.ctx.storage, ISSUER_TABLES, now);
+      this.cleanupScheduled = true;
+    }
 
     if (outcome === 'replay') return Response.json({ error: 'nonce-replayed' }, { status: 409 });
     if (outcome === 'rate-limited')

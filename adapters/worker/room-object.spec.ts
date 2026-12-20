@@ -9,15 +9,17 @@ import {
   PEER_TIMEOUT_MS,
   RATE_LIMIT_WINDOW_MS,
   REGISTER_DEADLINE_MS,
+  TIMESTAMP_TOLERANCE_MS,
 } from '../../core/constants';
 import { makeIdentity, makeRegisterRaw, makeSignedSignalRaw } from '../../core/test-support';
 import type { HibernatableWebSocket, RoomDurableObjectContext, SqlCursor, SqlValue } from './env';
 import { createInternalAuthToken, INTERNAL_AUTH_HEADER } from './rate-limit';
-import { RoomDurableObject } from './room-object';
+import { RoomDurableObject, TICK_INTERVAL_MS } from './room-object';
 import { parseSocketAttachment } from './socket-state';
 
 const NOW = 1_700_000_000_000;
 const SCOPE = 'room:123e4567-e89b-42d3-a456-426614174000';
+const OTHER_SCOPE = 'room:123e4567-e89b-42d3-b456-426614174001';
 
 class MemorySocket implements HibernatableWebSocket {
   readonly sent: string[] = [];
@@ -53,7 +55,17 @@ class MemoryContext implements RoomDurableObjectContext {
   readonly sockets: MemorySocket[] = [];
   readonly sqlStatements: string[] = [];
   alarmTime: number | null = null;
+  deleteAllCalls = 0;
+  readonly clearCalls: string[] = [];
   private readonly db = new DatabaseSync(':memory:');
+
+  tableNames(): string[] {
+    return (
+      this.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all() as { name: string }[]
+    ).map((row) => row.name);
+  }
 
   readonly storage = {
     sql: {
@@ -83,6 +95,17 @@ class MemoryContext implements RoomDurableObjectContext {
     },
     setAlarm: (scheduledTime: number): Promise<void> => {
       this.alarmTime = scheduledTime;
+      return Promise.resolve();
+    },
+    deleteAlarm: (): Promise<void> => {
+      this.clearCalls.push('deleteAlarm');
+      this.alarmTime = null;
+      return Promise.resolve();
+    },
+    deleteAll: (): Promise<void> => {
+      this.clearCalls.push('deleteAll');
+      this.deleteAllCalls += 1;
+      for (const name of this.tableNames()) this.db.exec(`DROP TABLE "${name}"`);
       return Promise.resolve();
     },
   };
@@ -390,6 +413,194 @@ describe('RoomDurableObject', () => {
   });
 });
 
+describe('RoomDurableObject storage cleanup', () => {
+  async function closedRoom(clock: { now: number }): Promise<{
+    context: MemoryContext;
+    object: RoomDurableObject;
+  }> {
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, {}, () => clock.now);
+    const sockets = [new MemorySocket(), new MemorySocket()];
+    for (const [index, socket] of sockets.entries()) {
+      object.acceptSocket(socket, SCOPE, `c-cleanup-${index}`, clock.now);
+      object.webSocketMessage(
+        socket,
+        await makeRegisterRaw(makeIdentity(80 + index), SCOPE, clock.now),
+      );
+    }
+    for (const socket of sockets) object.webSocketClose(socket);
+    context.sockets.length = 0;
+    return { context, object };
+  }
+
+  it('schedules the cleanup alarm 1 ms after the latest nonce expiry when the last connection closes', async () => {
+    const clock = { now: NOW };
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, {}, () => clock.now);
+    const first = new MemorySocket();
+    const second = new MemorySocket();
+    object.acceptSocket(first, SCOPE, 'c-first', NOW);
+    object.webSocketMessage(first, await makeRegisterRaw(makeIdentity(82), SCOPE, NOW));
+    object.acceptSocket(second, SCOPE, 'c-second', NOW);
+    object.webSocketMessage(second, await makeRegisterRaw(makeIdentity(83), SCOPE, NOW + 5));
+    const tickAlarm = context.alarmTime;
+
+    clock.now = NOW + 10;
+    object.webSocketClose(first);
+    expect(context.alarmTime).toBe(tickAlarm);
+
+    object.webSocketClose(second);
+    expect(context.alarmTime).toBe(NOW + 5 + TIMESTAMP_TOLERANCE_MS + 1);
+  });
+
+  it('schedules the cleanup alarm at the current time when every nonce has expired before the last connection closes', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, {}, () => clock);
+    const socket = new MemorySocket();
+    object.acceptSocket(socket, SCOPE, 'c-late-close', clock);
+    object.webSocketMessage(socket, await makeRegisterRaw(makeIdentity(86), SCOPE, clock));
+
+    clock = NOW + TIMESTAMP_TOLERANCE_MS + 10;
+    object.webSocketClose(socket);
+
+    expect(context.alarmTime).toBe(clock);
+  });
+
+  it('keeps the tables and reschedules the cleanup while a nonce is unexpired', async () => {
+    const clock = { now: NOW };
+    const { context, object } = await closedRoom(clock);
+
+    clock.now = NOW + 1;
+    await object.alarm();
+
+    expect(context.deleteAllCalls).toBe(0);
+    expect(context.tableNames()).toContain('register_nonce');
+    expect(context.alarmTime).toBe(NOW + TIMESTAMP_TOLERANCE_MS + 1);
+  });
+
+  it('clears the object storage and its alarm once every nonce has expired', async () => {
+    const clock = { now: NOW };
+    const { context, object } = await closedRoom(clock);
+
+    clock.now = NOW + TIMESTAMP_TOLERANCE_MS + 1;
+    await object.alarm();
+
+    expect(context.deleteAllCalls).toBe(1);
+    expect(context.tableNames()).toEqual([]);
+    expect(context.alarmTime).toBeNull();
+  });
+
+  it('creates the tables again and registers a connection after the storage is cleared', async () => {
+    const clock = { now: NOW };
+    const { context, object } = await closedRoom(clock);
+    clock.now = NOW + TIMESTAMP_TOLERANCE_MS + 1;
+    await object.alarm();
+
+    const socket = new MemorySocket();
+    const identity = makeIdentity(84);
+    object.acceptSocket(socket, SCOPE, 'c-after-clear', clock.now);
+    object.webSocketMessage(socket, await makeRegisterRaw(identity, SCOPE, clock.now));
+
+    expect(context.tableNames()).toContain('room_peer');
+    expect(messagesOfType(socket, 'room-state').at(-1)?.['payload']).toEqual({
+      peers: [identity.peerId],
+    });
+  });
+
+  it('schedules the cleanup alarm when a tick closes the last connection', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, {}, () => clock);
+    const socket = new MemorySocket();
+    object.acceptSocket(socket, SCOPE, 'c-deadline', clock);
+
+    clock += REGISTER_DEADLINE_MS + 1;
+    await object.alarm();
+
+    expect(socket.closed).toEqual([{ code: 1008, reason: ERR_REGISTER_TIMEOUT }]);
+    expect(context.alarmTime).toBe(clock);
+  });
+
+  it('keeps the storage and schedules the next tick when the alarm finds a registered peer', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, {}, () => clock);
+    const socket = new MemorySocket();
+    object.acceptSocket(socket, SCOPE, 'c-stay', clock);
+    object.webSocketMessage(socket, await makeRegisterRaw(makeIdentity(85), SCOPE, clock));
+
+    clock += TIMESTAMP_TOLERANCE_MS + 1;
+    await object.alarm();
+
+    expect(context.deleteAllCalls).toBe(0);
+    expect(context.tableNames()).toContain('room_peer');
+    expect(context.alarmTime).toBe(clock + TICK_INTERVAL_MS);
+  });
+
+  it('issues deleteAlarm and then deleteAll before awaiting either when it clears the storage', async () => {
+    const clock = { now: NOW };
+    const { context, object } = await closedRoom(clock);
+    clock.now = NOW + TIMESTAMP_TOLERANCE_MS + 1;
+
+    const pending = object.alarm();
+    expect(context.clearCalls).toEqual(['deleteAlarm', 'deleteAll']);
+    await pending;
+    expect(context.clearCalls).toEqual(['deleteAlarm', 'deleteAll']);
+  });
+
+  it('resets the room scope after the storage is cleared', async () => {
+    const clock = { now: NOW };
+    const { context, object } = await closedRoom(clock);
+    clock.now = NOW + TIMESTAMP_TOLERANCE_MS + 1;
+    await object.alarm();
+
+    const socket = new MemorySocket();
+    object.acceptSocket(socket, OTHER_SCOPE, 'c-other-scope', clock.now);
+
+    expect(socket.closed).toEqual([]);
+    expect(context.sockets).toEqual([socket]);
+  });
+
+  it('keeps the tables and reschedules the cleanup while a signal nonce is unexpired after every register nonce expired', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const object = new RoomDurableObject(context, {}, () => clock);
+    const alice = makeIdentity(87);
+    const bob = makeIdentity(88);
+    const aliceSocket = new MemorySocket();
+    const bobSocket = new MemorySocket();
+    object.acceptSocket(aliceSocket, SCOPE, 'c-signal-alice', clock);
+    object.webSocketMessage(aliceSocket, await makeRegisterRaw(alice, SCOPE, clock));
+    object.acceptSocket(bobSocket, SCOPE, 'c-signal-bob', clock);
+    object.webSocketMessage(bobSocket, await makeRegisterRaw(bob, SCOPE, clock));
+    const signalAt = NOW + 20_000;
+    clock = signalAt;
+    object.webSocketMessage(
+      aliceSocket,
+      await makeSignedSignalRaw({
+        identity: alice,
+        scope: SCOPE,
+        target: bob.peerId,
+        message: { type: 'sdp-offer', sdp: 'offer' },
+        now: signalAt,
+        nonceByte: 11,
+      }),
+    );
+    expect(messagesOfType(bobSocket, 'signal-v1')).toHaveLength(1);
+    object.webSocketClose(aliceSocket);
+    object.webSocketClose(bobSocket);
+    context.sockets.length = 0;
+
+    clock = NOW + TIMESTAMP_TOLERANCE_MS + 1;
+    await object.alarm();
+
+    expect(context.deleteAllCalls).toBe(0);
+    expect(context.tableNames()).toContain('signal_nonce');
+    expect(context.alarmTime).toBe(signalAt + TIMESTAMP_TOLERANCE_MS + 1);
+  });
+});
+
 describe('RoomDurableObject presence', () => {
   const INTERNAL_SECRET = 'internal-hmac-secret';
   const env = { INTERNAL_HMAC_SECRET: INTERNAL_SECRET };
@@ -540,23 +751,25 @@ describe('RoomDurableObject presence', () => {
     ).toHaveLength(1);
   });
 
-  it('creates the tables and deletes expired nonces when an alarm reaches an instance without connections', async () => {
+  it('creates the tables, deletes expired nonces and clears the storage when an alarm reaches an instance without connections', async () => {
     const context = new MemoryContext();
     await roomWithHost(context);
-    const countNonces = (): unknown =>
-      context.storage.sql.exec('SELECT COUNT(*) AS n FROM register_nonce').toArray();
-    expect(countNonces()).toEqual([{ n: 2 }]);
+    expect(context.storage.sql.exec('SELECT COUNT(*) AS n FROM register_nonce').toArray()).toEqual([
+      { n: 2 },
+    ]);
     context.sockets.length = 0;
     const later = NOW + 24 * 60 * 60 * 1000;
     const woken = new RoomDurableObject(context, env, () => later);
     const before = context.sqlStatements.length;
 
-    woken.alarm();
+    await woken.alarm();
 
     const statements = context.sqlStatements.slice(before);
     expect(statements[0]).toMatch(/^CREATE TABLE IF NOT EXISTS room_peer/);
     expect(statements).toContain('DELETE FROM register_nonce WHERE expires_at < ?');
-    expect(countNonces()).toEqual([{ n: 0 }]);
+    expect(context.deleteAllCalls).toBe(1);
+    expect(context.tableNames()).toEqual([]);
+    expect(context.alarmTime).toBeNull();
   });
 
   it('rejects a request without a valid internal token', async () => {

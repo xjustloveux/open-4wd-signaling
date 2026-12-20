@@ -7,7 +7,11 @@
 ## 公版責任
 
 - 同時提供 Cloudflare Worker 與 Node adapter。
-- 以 SQLite-backed Durable Objects 保存短期限流、成員順序及 replay nonce。
+- 以 SQLite-backed Durable Objects 保存短期限流、成員順序及 replay nonce。房間物件在最後一條連線
+  關閉或被回收後排收尾 alarm；`ADMISSION` 物件在每個行程第一次處理消耗請求後、`TOKEN_ISSUERS`
+  物件在每個行程第一次完成 nonce 與限流交易後排收尾 alarm。收尾 alarm 的時間為最晚到期的 nonce 或
+  bucket 到期之後 1 毫秒與當下兩者取較晚，沒有紀錄時為當下；屆時還有未到期紀錄就重排，沒有時清空
+  整個物件儲存（房間物件另須沒有連線）。
 - CI 執行測試、`wrangler types --check` 與 `wrangler deploy --dry-run`。
 - 不保存 Cloudflare 帳號、route、custom domain、TURN secret 或任何營運者憑證。
 - 隨 repo 提供 dispatch-only、`DEPLOY_ENABLED` opt-in 的 fork 部署 workflow；公版未啟用，

@@ -18,6 +18,7 @@ import { isSignalingScope, type PeerId, type Timestamp } from '../../core/protoc
 import type { HibernatableWebSocket, RoomDurableObjectContext, WorkerEnv } from './env';
 import { INTERNAL_AUTH_HEADER, verifyInternalAuthToken } from './rate-limit';
 import { parseSocketAttachment, type SocketAttachment } from './socket-state';
+import { clearStorageWhenExpired, scheduleStorageCleanup } from './storage-cleanup';
 
 interface PeerRow extends Record<string, unknown> {
   conn_id: string;
@@ -32,7 +33,9 @@ interface NonceRow extends Record<string, unknown> {
 }
 
 const CLOSE_POLICY_VIOLATION = 1008;
-const TICK_INTERVAL_MS = 5_000;
+/** 房間非空時兩次逾時回收 alarm 之間的間隔。 */
+export const TICK_INTERVAL_MS = 5_000;
+const NONCE_TABLES = ['register_nonce', 'signal_nonce'] as const;
 
 interface RuntimeWebSocketPair {
   readonly 0: HibernatableWebSocket;
@@ -81,7 +84,7 @@ export class RoomDurableObject {
   private readonly sockets = new Map<ConnId, HibernatableWebSocket>();
   /** 保存目前房間狀態；尚無有效連線時為空值。 */
   private state: RoomState | null = null;
-  /** 本行程是否已建立資料表並從持久狀態恢復房間。 */
+  /** 資料表是否已建立並已從持久狀態恢復房間；行程啟動與儲存清空之後為 false。 */
   private storageReady = false;
 
   /** 喚醒時已有 WebSocket 才立即恢復房間；沒有連線的 instance 等到第一次需要儲存時才建立資料表。 */
@@ -94,10 +97,10 @@ export class RoomDurableObject {
   }
 
   /**
-   * 儲存路徑的唯一入口：每個行程第一次呼叫時建立資料表、清理過期 nonce、恢復房間狀態並排程 alarm，
-   * 之後的呼叫不做任何事。建構子（喚醒時已有連線）、接受連線與 alarm 呼叫本入口；
-   * 房間狀態只在本入口或接受連線之後出現，訊息與關閉處理在房間狀態為空值時直接返回，
-   * 所以兩者寫入 SQL 時資料表已經建立。
+   * 儲存路徑的唯一入口：本行程還沒建立資料表時（行程第一次呼叫，或儲存清空之後）建立資料表、
+   * 清理過期 nonce、恢復房間狀態並排程 alarm，其餘呼叫不做任何事。建構子（喚醒時已有連線）、
+   * 接受連線與 alarm 呼叫本入口；房間狀態只在本入口或接受連線之後出現，訊息與關閉處理在房間
+   * 狀態為空值時直接返回，所以兩者寫入 SQL 時資料表已經建立。
    */
   private ensureStorage(): void {
     if (this.storageReady) return;
@@ -256,10 +259,19 @@ export class RoomDurableObject {
     this.removeSocket(socket);
   }
 
-  /** Cloudflare alarm handler：喚醒後執行核心 tick，回收未註冊或失聯的連線。 */
-  alarm(): void {
+  /**
+   * Cloudflare alarm handler：房間有連線時執行核心 tick，回收未註冊或失聯的連線；
+   * 房間沒有連線時執行儲存收尾，所有 nonce 到期後清空整個物件儲存，下一條連線重新建立資料表。
+   */
+  async alarm(): Promise<void> {
     this.ensureStorage();
-    if (this.state === null) return;
+    if (this.state === null || isRoomEmpty(this.state)) {
+      if (!(await clearStorageWhenExpired(this.ctx.storage, NONCE_TABLES, this.now()))) return;
+      this.state = null;
+      this.sockets.clear();
+      this.storageReady = false;
+      return;
+    }
     const now = this.now() as Timestamp;
     const before = this.state;
     let present = before;
@@ -506,11 +518,19 @@ export class RoomDurableObject {
     if (!this.persistTransition(this.state, result.state)) return;
     this.state = result.state;
     this.deliver(result.effects);
+    if (isRoomEmpty(this.state)) this.scheduleAlarm();
   }
 
-  /** 在房間非空時排程下一次逾時回收 alarm。 */
+  /**
+   * 房間非空時排程下一次逾時回收 alarm；房間清空時排程儲存收尾 alarm，
+   * 時間為最晚 nonce 到期之後 1 毫秒與現在兩者中較晚的一個，沒有 nonce 時為現在。
+   */
   private scheduleAlarm(): void {
-    if (this.state === null || isRoomEmpty(this.state)) return;
+    if (this.state === null) return;
+    if (isRoomEmpty(this.state)) {
+      scheduleStorageCleanup(this.ctx.storage, NONCE_TABLES, this.now());
+      return;
+    }
     void this.ctx.storage.setAlarm(this.now() + TICK_INTERVAL_MS);
   }
 }
