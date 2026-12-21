@@ -17,16 +17,25 @@ export function latestExpiry(
 }
 
 /**
- * 排程儲存收尾 alarm：指定資料表有列時排在最晚 expires_at 之後 1 毫秒與 now 兩者中較晚的一個，
- * 沒有列時排在 now。
+ * 回傳儲存收尾 alarm 的時間：指定資料表有列時為最晚 expires_at 之後 1 毫秒與 now 兩者中較晚的
+ * 一個，沒有列時為 now。
  */
+export function storageCleanupTime(
+  storage: DurableObjectStorage,
+  tables: readonly string[],
+  now: number,
+): number {
+  const latest = latestExpiry(storage, tables);
+  return latest === null ? now : Math.max(now, latest + 1);
+}
+
+/** 以 {@link storageCleanupTime} 的時間排程儲存收尾 alarm。 */
 export function scheduleStorageCleanup(
   storage: DurableObjectStorage,
   tables: readonly string[],
   now: number,
 ): void {
-  const latest = latestExpiry(storage, tables);
-  void storage.setAlarm(latest === null ? now : Math.max(now, latest + 1));
+  void storage.setAlarm(storageCleanupTime(storage, tables, now));
 }
 
 /**

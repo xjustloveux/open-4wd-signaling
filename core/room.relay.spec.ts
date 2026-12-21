@@ -9,7 +9,12 @@ import {
   makeSignedSignalRaw,
 } from './test-support';
 import { ROOM_RECORD_MAX_BYTES } from './protocol';
-import { ERR_LEFT, ERR_RELAY_FULL, ERR_TARGET_NOT_FOUND } from './constants';
+import {
+  ERR_LEFT,
+  ERR_RELAY_FULL,
+  ERR_TARGET_NOT_FOUND,
+  TIMESTAMP_TOLERANCE_MS,
+} from './constants';
 
 const NOW = 1_700_000_000_000;
 const ROOM = 'room:123e4567-e89b-42d3-a456-426614174000';
@@ -228,6 +233,80 @@ describe('step —— 轉發', () => {
     ]);
     expect(result.state.seenSignalNonces.size).toBe(SIGNAL_NONCE_MAX_ENTRIES);
     expect(result.state.seenSignalNonces.has(nonceKey(alice.peerId, nonceHexOf(raw)))).toBe(false);
+  });
+
+  it('已見表滿且項目都在時戳窗外時先剪除再轉發，已見表只剩本則', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const full = new Map<string, number>();
+    for (let index = 0; index < SIGNAL_NONCE_MAX_ENTRIES; index += 1)
+      full.set(`filler ${index}`, NOW);
+    const later = NOW + TIMESTAMP_TOLERANCE_MS + 1;
+    const raw = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: later,
+      nonceByte: 36,
+    });
+
+    const result = step(
+      { ...state, seenSignalNonces: full },
+      { kind: 'message', conn: 'a', raw },
+      later,
+    );
+
+    expect(result.effects).toHaveLength(1);
+    expect(result.effects[0]).toMatchObject({ kind: 'send', conn: 'b' });
+    expect((result.effects[0] as { wire: unknown }).wire).toEqual(JSON.parse(raw));
+    expect([...result.state.seenSignalNonces.keys()]).toEqual([
+      nonceKey(alice.peerId, nonceHexOf(raw)),
+    ]);
+  });
+
+  it('已見表滿且項目時戳差恰等於容忍窗時保留項目：新 nonce 收到 relay-full，重送表內 nonce 靜默丟棄', async () => {
+    const { alice, bob, state } = await twoPeerRoom();
+    const resent = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'sdp-offer', sdp: 'offer' },
+      now: NOW,
+      nonceByte: 37,
+    });
+    const full = new Map<string, number>([[nonceKey(alice.peerId, nonceHexOf(resent)), NOW]]);
+    for (let index = 1; index < SIGNAL_NONCE_MAX_ENTRIES; index += 1)
+      full.set(`filler ${index}`, NOW);
+    const edge = NOW + TIMESTAMP_TOLERANCE_MS;
+    const fresh = await makeSignedSignalRaw({
+      identity: alice,
+      scope: ROOM,
+      target: bob.peerId,
+      message: { type: 'sdp-offer', sdp: 'fresh' },
+      now: edge,
+      nonceByte: 38,
+    });
+
+    const first = step(
+      { ...state, seenSignalNonces: full },
+      { kind: 'message', conn: 'a', raw: fresh },
+      edge,
+    );
+    expect(first.effects).toEqual([
+      {
+        kind: 'send',
+        conn: 'a',
+        wire: {
+          type: 'error',
+          sender: 'server',
+          payload: { code: ERR_RELAY_FULL, nonceHex: nonceHexOf(fresh) },
+        },
+      },
+    ]);
+    expect(first.state.seenSignalNonces.size).toBe(SIGNAL_NONCE_MAX_ENTRIES);
+    expect(step(first.state, { kind: 'message', conn: 'a', raw: resent }, edge).effects).toEqual(
+      [],
+    );
   });
 
   it('已見表滿時簽章無效的訊息收到 relay-full（表滿檢查先於驗章）', async () => {

@@ -7,11 +7,15 @@
 ## 公版責任
 
 - 同時提供 Cloudflare Worker 與 Node adapter。
-- 以 SQLite-backed Durable Objects 保存短期限流、成員順序及 replay nonce。房間物件在最後一條連線
-  關閉或被回收後排收尾 alarm；`ADMISSION` 物件在每個行程第一次處理消耗請求後、`TOKEN_ISSUERS`
-  物件在每個行程第一次完成 nonce 與限流交易後排收尾 alarm。收尾 alarm 的時間為最晚到期的 nonce 或
-  bucket 到期之後 1 毫秒與當下兩者取較晚，沒有紀錄時為當下；屆時還有未到期紀錄就重排，沒有時清空
-  整個物件儲存（房間物件另須沒有連線）。
+- 以 SQLite-backed Durable Objects 保存短期限流、成員順序及 register／TURN nonce；房間的 signal
+  nonce 只保存在房間物件的記憶體，喚醒後的新行程以空表開始。房間物件的成員名冊每位成員一列，
+  加入時插入、離開時刪除，註冊順序接在現有最大值之後；喚醒或重啟後第一次使用儲存時刪除對應不到
+  存活連線的列。房間有連線時，alarm 排在下列各期限之後 1 毫秒中最早的一個：待註冊連線的註冊期限、已註冊成員最後活動之後的存活期限、register nonce
+  到期；本行程已排定不晚於該時間的 alarm 時不重設。房間物件在最後一條連線關閉或被回收後排收尾
+  alarm；`ADMISSION` 物件在每個行程第一次處理消耗請求後、`TOKEN_ISSUERS` 物件在每個行程第一次
+  完成 nonce 與限流交易後排收尾 alarm。收尾 alarm 的時間為最晚到期的 nonce 或 bucket 到期之後
+  1 毫秒與當下兩者取較晚，沒有紀錄時為當下（房間物件已排定不晚於該時間的 alarm 時沿用既有
+  alarm）；屆時還有未到期紀錄就重排，沒有時清空整個物件儲存（房間物件另須沒有連線）。
 - CI 執行測試、`wrangler types --check` 與 `wrangler deploy --dry-run`。
 - 不保存 Cloudflare 帳號、route、custom domain、TURN secret 或任何營運者憑證。
 - 隨 repo 提供 dispatch-only、`DEPLOY_ENABLED` opt-in 的 fork 部署 workflow；公版未啟用，

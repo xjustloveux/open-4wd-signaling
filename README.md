@@ -47,9 +47,10 @@ pnpm e2e
 pnpm worker:dry-run
 ```
 
-Worker 使用 SQLite-backed Durable Objects 保存短期成員順序、限流與 replay nonce，不保存
-SDP／ICE 與房間頻道紀錄。房間物件在沒有連線且所有 nonce 到期後、准入限流與 TURN 憑證簽發物件在最晚
-的 bucket 或 nonce 到期後清空整個物件儲存。
+Worker 使用 SQLite-backed Durable Objects 保存短期成員順序、限流與 register／TURN nonce，不保存
+SDP／ICE 與房間頻道紀錄；signal nonce 只保存在房間物件的記憶體。房間物件在喚醒或重啟後第一次使用
+儲存時刪除對應不到存活連線的成員列。房間物件在沒有連線且所有 register
+nonce 到期後、准入限流與 TURN 憑證簽發物件在最晚的 bucket 或 nonce 到期後清空整個物件儲存。
 完整 Cloudflare 操作與營運者責任見
 [deploy/cloudflare/README.md](deploy/cloudflare/README.md)。
 
