@@ -228,8 +228,8 @@
     "semantic_hash": "7762c1f106e18e6063f923a5fbc3770b"
   },
   "deploy/cloudflare/README.md": {
-    "ast_hash": "329b5f3b51192119956ba78dd2b6ae5a",
-    "semantic_hash": "329b5f3b51192119956ba78dd2b6ae5a"
+    "ast_hash": "17d9071184acdc4848095a7ec22a1b9d",
+    "semantic_hash": "17d9071184acdc4848095a7ec22a1b9d"
   },
   "deploy/cloudflare/worker.e2e.spec.ts": {
     "ast_hash": "2085305c62ecc033e568270dc625c6ea",
