@@ -1,6 +1,6 @@
 {
   "upstreamRepo": "https://github.com/xjustloveux/open-4wd",
-  "upstreamCommit": "06e5f5965a94b564752e964bf21b535315169a8b",
+  "upstreamCommit": "5c288e478945eada1039c512ac81f65b6dda74e5",
   "upstreamSrcRoot": "src/",
   "files": [
     {
