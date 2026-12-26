@@ -1,4 +1,8 @@
-import { PEER_TIMEOUT_MS, RATE_LIMIT_PER_MIN } from '../../core/constants';
+import {
+  PEER_TIMEOUT_MS,
+  PRESENCE_RATE_LIMIT_PER_MIN,
+  RATE_LIMIT_PER_MIN,
+} from '../../core/constants';
 
 /** 定義 Node signaling 伺服器的監聽、限流與 TURN 設定。 */
 export interface ServerConfig {
@@ -9,6 +13,8 @@ export interface ServerConfig {
    */
   readonly trustProxy: boolean;
   readonly rateLimitPerMin: number;
+  /** POST /presence 每個來源每分鐘可受理的請求數；與連線限流分開計數 */
+  readonly presenceRateLimitPerMin: number;
   readonly peerTimeoutMs: number;
   /** TURN REST 共享密鑰；與 turnUrls 皆備妥時才掛出 POST /turn-token 端點 */
   readonly turnSharedSecret?: string;
@@ -44,6 +50,10 @@ export function readConfig(env: NodeJS.ProcessEnv): ServerConfig {
     port: readInt(env['PORT'], 8080),
     trustProxy: env['TRUST_PROXY'] === 'true',
     rateLimitPerMin: readInt(env['RATE_LIMIT_PER_MIN'], RATE_LIMIT_PER_MIN),
+    presenceRateLimitPerMin: readInt(
+      env['PRESENCE_RATE_LIMIT_PER_MIN'],
+      PRESENCE_RATE_LIMIT_PER_MIN,
+    ),
     peerTimeoutMs: readInt(env['PEER_TIMEOUT_MS'], PEER_TIMEOUT_MS),
     // 空字串視同未設：值缺席時端點不掛，避免以空密鑰簽出人人可仿造的憑證
     turnSharedSecret:

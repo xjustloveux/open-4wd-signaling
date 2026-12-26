@@ -5,6 +5,12 @@ import type { DurableObjectSqlStorage, DurableObjectStorage } from './env';
 export const INTERNAL_AUTH_HEADER = 'x-open4wd-internal-auth';
 const INTERNAL_AUTH_TOLERANCE_MS = 30_000;
 
+/** Worker 內部權杖的用途；presence 權杖的 bucket 為被查詢房間的 scope。 */
+export type InternalAuthPurpose = 'admission' | 'turn-token' | 'presence';
+
+/** 在線查詢使用的准入 bucket 前綴；連線准入的 bucket 不帶前綴，TURN 的 bucket 以 turn: 開頭。 */
+export const PRESENCE_BUCKET_PREFIX = 'presence:';
+
 interface RateRow extends Record<string, unknown> {
   count: number;
   window_start: number;
@@ -53,7 +59,7 @@ function ownedBuffer(bytes: Uint8Array): ArrayBuffer {
 /** 建立短效且綁定用途與 bucket 的 Worker 內部 HMAC 權杖。 */
 export async function createInternalAuthToken(input: {
   readonly secret: string;
-  readonly purpose: 'admission' | 'turn-token';
+  readonly purpose: InternalAuthPurpose;
   readonly bucket: string;
   readonly now: number;
 }): Promise<string> {
@@ -71,7 +77,7 @@ export async function createInternalAuthToken(input: {
 export async function verifyInternalAuthToken(input: {
   readonly token: string | null;
   readonly secret: string;
-  readonly purpose: 'admission' | 'turn-token';
+  readonly purpose: InternalAuthPurpose;
   readonly bucket: string;
   readonly now: number;
 }): Promise<boolean> {

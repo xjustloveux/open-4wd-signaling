@@ -1,6 +1,6 @@
 {
   "upstreamRepo": "https://github.com/xjustloveux/open-4wd",
-  "upstreamCommit": "8bedd5bf9f552b1d8f8c0dfb55c45f793f45db49",
+  "upstreamCommit": "6287dbdd97ae2673af894ad1c023d0400b9edaaf",
   "upstreamSrcRoot": "src/",
   "files": [
     {
@@ -49,7 +49,7 @@
       "kind": "vendored",
       "local": "key-manager/ed25519.ts",
       "upstream": "src/key-manager/ed25519.ts",
-      "sha256": "405bfab851c176c01ce15aefaed472c785b37dc3d0f05d11224978462e304a0b"
+      "sha256": "c6d2b24343d7e58a5965c0319eba0060c85cf1252284202419528ea54615ab97"
     },
     {
       "kind": "vendored",

@@ -51,7 +51,7 @@ export interface StepOptions {
 }
 
 const DEFAULT_STEP_OPTIONS: StepOptions = { peerTimeoutMs: PEER_TIMEOUT_MS };
-/** 單房 replay state 的 fail-closed 硬頂；正常項目會在 30 秒窗後由 tick 剪枝。 */
+/** 單房 replay state 的 fail-closed 硬頂；時戳窗外的項目由 tick 剪除，表達到上限時也先剪除再判定。 */
 export const SIGNAL_NONCE_MAX_ENTRIES = 65_536;
 
 const server = SERVER_SENDER as PeerId;
@@ -179,27 +179,45 @@ function handleSignedSignal(
   if (signed.payload.scope !== state.room || signed.signer !== entry.peerId)
     return { state, effects: [] };
 
-  // 已見過的 nonce 靜默丟棄；已見表達到上限時不驗章、不寫表，只回 relay-full 給送出端本身。
-  // 未轉發（relay-full、target-not-found）的 nonce 不記入已見表。
+  // 已見過的 nonce 靜默丟棄。已見表達到上限時先剪除時戳窗外的項目；剪除後還是達到上限就不驗章、
+  // 不寫表，只回 relay-full 給送出端本身。未轉發（relay-full、target-not-found）的 nonce 不記入已見表。
   const key = nonceKey(signed.signer, wire.nonceHex);
   if (state.seenSignalNonces.has(key)) return { state, effects: [] };
-  if (state.seenSignalNonces.size >= SIGNAL_NONCE_MAX_ENTRIES)
-    return { state, effects: [sendWire(conn, notRelayedWire(ERR_RELAY_FULL, wire.nonceHex))] };
-  if (!verifySignalEnvelope(signed, now)) return { state, effects: [] };
+  const current =
+    state.seenSignalNonces.size >= SIGNAL_NONCE_MAX_ENTRIES
+      ? { ...state, seenSignalNonces: withinTimestampWindow(state.seenSignalNonces, now) }
+      : state;
+  if (current.seenSignalNonces.size >= SIGNAL_NONCE_MAX_ENTRIES)
+    return {
+      state: current,
+      effects: [sendWire(conn, notRelayedWire(ERR_RELAY_FULL, wire.nonceHex))],
+    };
+  if (!verifySignalEnvelope(signed, now)) return { state: current, effects: [] };
 
-  const targetConn = findConnByPeerId(state, signed.payload.target);
+  const targetConn = findConnByPeerId(current, signed.payload.target);
   if (targetConn === undefined)
     return {
-      state,
+      state: current,
       effects: [sendWire(conn, notRelayedWire(ERR_TARGET_NOT_FOUND, wire.nonceHex))],
     };
 
-  const seenSignalNonces = new Map(state.seenSignalNonces);
+  const seenSignalNonces = new Map(current.seenSignalNonces);
   seenSignalNonces.set(key, signed.timestamp);
   return {
-    state: { ...state, seenSignalNonces },
+    state: { ...current, seenSignalNonces },
     effects: [sendWire(targetConn, wire)],
   };
+}
+
+/** 回傳只保留時戳在容忍窗內（now 與時戳相差不超過 TIMESTAMP_TOLERANCE_MS）的 nonce 表。 */
+function withinTimestampWindow(
+  seen: ReadonlyMap<string, Timestamp>,
+  now: Timestamp,
+): Map<string, Timestamp> {
+  const kept = new Map<string, Timestamp>();
+  for (const [key, timestamp] of seen)
+    if (now - timestamp <= TIMESTAMP_TOLERANCE_MS) kept.set(key, timestamp);
+  return kept;
 }
 
 /** 移除一名已註冊成員並向其餘成員廣播 peer-left。 */

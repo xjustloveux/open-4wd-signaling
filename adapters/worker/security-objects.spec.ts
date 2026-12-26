@@ -1,7 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { describe, expect, it } from 'vitest';
-import { TURN_TOKEN_PURPOSE } from '../../core/constants';
+import {
+  PRESENCE_RATE_LIMIT_PER_MIN,
+  RATE_LIMIT_WINDOW_MS,
+  TIMESTAMP_TOLERANCE_MS,
+  TURN_TOKEN_PURPOSE,
+} from '../../core/constants';
 import { buildRegisterProof, type RegisterProof, type Signature } from '../../core/protocol';
 import { makeIdentity } from '../../core/test-support';
 import type {
@@ -30,6 +35,15 @@ class SqliteCursor<T extends Record<string, unknown>> implements SqlCursor<T> {
 class MemoryStorage implements DurableObjectStorage {
   private readonly db = new DatabaseSync(':memory:');
   alarmTime: number | null = null;
+  deleteAllCalls = 0;
+
+  tableNames(): string[] {
+    return (
+      this.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .all() as { name: string }[]
+    ).map((row) => row.name);
+  }
 
   readonly sql = {
     exec: <T extends Record<string, unknown>>(
@@ -61,13 +75,27 @@ class MemoryStorage implements DurableObjectStorage {
     this.alarmTime = scheduledTime;
     return Promise.resolve();
   }
+
+  deleteAlarm(): Promise<void> {
+    this.alarmTime = null;
+    return Promise.resolve();
+  }
+
+  deleteAll(): Promise<void> {
+    this.deleteAllCalls += 1;
+    for (const name of this.tableNames()) this.db.exec(`DROP TABLE "${name}"`);
+    return Promise.resolve();
+  }
 }
 
 class MemoryContext implements StatefulDurableObjectContext {
   readonly storage = new MemoryStorage();
 }
 
-async function makeTurnProof(seed: number): Promise<{
+async function makeTurnProof(
+  seed: number,
+  at = NOW,
+): Promise<{
   peerId: string;
   proof: RegisterProof;
 }> {
@@ -76,16 +104,19 @@ async function makeTurnProof(seed: number): Promise<{
     identity.peerId,
     TURN_TOKEN_PURPOSE,
     (message) => ed25519.sign(message, identity.privateKey) as Signature,
-    NOW,
+    at,
   );
   return { peerId: identity.peerId, proof };
 }
 
-async function tokenRequest(body: {
-  peerId: string;
-  proof: RegisterProof;
-  bucket: string;
-}): Promise<Request> {
+async function tokenRequest(
+  body: {
+    peerId: string;
+    proof: RegisterProof;
+    bucket: string;
+  },
+  at = NOW,
+): Promise<Request> {
   return new Request('https://internal/issue', {
     method: 'POST',
     headers: {
@@ -94,7 +125,7 @@ async function tokenRequest(body: {
         secret: INTERNAL_SECRET,
         purpose: 'turn-token',
         bucket: body.bucket,
-        now: NOW,
+        now: at,
       }),
     },
     body: JSON.stringify(body),
@@ -123,6 +154,35 @@ describe('AdmissionLimiterDurableObject', () => {
     );
     expect(woken.consume('bucket-a', 2)).toBe(false);
     expect(woken.consume('bucket-b', 2)).toBe(true);
+  });
+
+  it('counts presence buckets against PRESENCE_RATE_LIMIT_PER_MIN and connection buckets against ADMISSION_LIMIT_PER_MIN', () => {
+    const limiter = new AdmissionLimiterDurableObject(
+      new MemoryContext(),
+      {
+        INTERNAL_HMAC_SECRET: INTERNAL_SECRET,
+        ADMISSION_LIMIT_PER_MIN: '3',
+        PRESENCE_RATE_LIMIT_PER_MIN: '1',
+      },
+      () => NOW,
+    );
+    expect(limiter.consume('presence:bucket-a')).toBe(true);
+    expect(limiter.consume('presence:bucket-a')).toBe(false);
+    expect(limiter.consume('bucket-a')).toBe(true);
+    expect(limiter.consume('bucket-a')).toBe(true);
+    expect(limiter.consume('bucket-a')).toBe(true);
+    expect(limiter.consume('bucket-a')).toBe(false);
+  });
+
+  it('uses the built-in presence default when PRESENCE_RATE_LIMIT_PER_MIN is absent', () => {
+    const limiter = new AdmissionLimiterDurableObject(
+      new MemoryContext(),
+      { INTERNAL_HMAC_SECRET: INTERNAL_SECRET, ADMISSION_LIMIT_PER_MIN: '1' },
+      () => NOW,
+    );
+    for (let index = 0; index < PRESENCE_RATE_LIMIT_PER_MIN; index += 1)
+      expect(limiter.consume('presence:bucket-a')).toBe(true);
+    expect(limiter.consume('presence:bucket-a')).toBe(false);
   });
 
   it('requires a front-worker HMAC token on its fetch boundary', async () => {
@@ -158,6 +218,53 @@ describe('AdmissionLimiterDurableObject', () => {
     );
     expect(valid.status).toBe(200);
     expect(await valid.json()).toEqual({ allowed: true });
+  });
+
+  it('schedules the cleanup alarm once per instance, 1 ms after the first consumed bucket expires', () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const limiter = new AdmissionLimiterDurableObject(context, {}, () => clock);
+
+    limiter.consume('bucket-a', 5);
+    expect(context.storage.alarmTime).toBe(NOW + RATE_LIMIT_WINDOW_MS + 1);
+
+    clock = NOW + 10;
+    limiter.consume('bucket-b', 5);
+    expect(context.storage.alarmTime).toBe(NOW + RATE_LIMIT_WINDOW_MS + 1);
+  });
+
+  it('reschedules the cleanup while a bucket is unexpired and clears the storage after the last one expires', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const limiter = new AdmissionLimiterDurableObject(context, {}, () => clock);
+    limiter.consume('bucket-a', 5);
+    clock = NOW + 10;
+    limiter.consume('bucket-b', 5);
+
+    clock = NOW + RATE_LIMIT_WINDOW_MS + 1;
+    await limiter.alarm();
+    expect(context.storage.deleteAllCalls).toBe(0);
+    expect(context.storage.tableNames()).toContain('rate_bucket');
+    expect(context.storage.alarmTime).toBe(NOW + 10 + RATE_LIMIT_WINDOW_MS + 1);
+
+    clock = NOW + 10 + RATE_LIMIT_WINDOW_MS + 1;
+    await limiter.alarm();
+    expect(context.storage.deleteAllCalls).toBe(1);
+    expect(context.storage.tableNames()).toEqual([]);
+    expect(context.storage.alarmTime).toBeNull();
+  });
+
+  it('counts buckets and schedules the cleanup alarm again after the storage is cleared', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const limiter = new AdmissionLimiterDurableObject(context, {}, () => clock);
+    limiter.consume('bucket-a', 1);
+    clock = NOW + RATE_LIMIT_WINDOW_MS + 1;
+    await limiter.alarm();
+
+    expect(limiter.consume('bucket-a', 1)).toBe(true);
+    expect(limiter.consume('bucket-a', 1)).toBe(false);
+    expect(context.storage.alarmTime).toBe(clock + RATE_LIMIT_WINDOW_MS + 1);
   });
 });
 
@@ -217,5 +324,81 @@ describe('TokenIssuerDurableObject', () => {
     const limited = await issuer.fetch(await tokenRequest(second));
     expect(limited.status).toBe(429);
     expect(await limited.json()).toEqual({ error: 'rate-limited' });
+  });
+
+  it('clears the storage once the nonce and both buckets expire, then issues again', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const env = {
+      INTERNAL_HMAC_SECRET: INTERNAL_SECRET,
+      TURN_SHARED_SECRET: TURN_SECRET,
+      TURN_URLS,
+    };
+    const issuer = new TokenIssuerDurableObject(context, env, () => clock);
+    const body = { ...(await makeTurnProof(4)), bucket: 'opaque-ip-bucket' };
+    expect((await issuer.fetch(await tokenRequest(body))).status).toBe(200);
+    const latest = Math.max(NOW + RATE_LIMIT_WINDOW_MS, NOW + TIMESTAMP_TOLERANCE_MS);
+    expect(context.storage.alarmTime).toBe(latest + 1);
+
+    clock = latest;
+    await issuer.alarm();
+    expect(context.storage.deleteAllCalls).toBe(0);
+    expect(context.storage.tableNames()).toContain('turn_nonce');
+    expect(context.storage.alarmTime).toBe(latest + 1);
+
+    clock = latest + 1;
+    await issuer.alarm();
+    expect(context.storage.deleteAllCalls).toBe(1);
+    expect(context.storage.tableNames()).toEqual([]);
+    expect(context.storage.alarmTime).toBeNull();
+
+    const next = { ...(await makeTurnProof(4, clock)), bucket: 'opaque-ip-bucket' };
+    expect((await issuer.fetch(await tokenRequest(next, clock))).status).toBe(200);
+    expect(context.storage.tableNames()).toContain('turn_nonce');
+    expect(context.storage.alarmTime).toBe(clock + RATE_LIMIT_WINDOW_MS + 1);
+  });
+
+  it('keeps the tables and reschedules the cleanup when both buckets expire before a later nonce', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const env = {
+      INTERNAL_HMAC_SECRET: INTERNAL_SECRET,
+      TURN_SHARED_SECRET: TURN_SECRET,
+      TURN_URLS,
+    };
+    const issuer = new TokenIssuerDurableObject(context, env, () => clock);
+    const first = { ...(await makeTurnProof(7)), bucket: 'opaque-ip-bucket' };
+    expect((await issuer.fetch(await tokenRequest(first))).status).toBe(200);
+
+    clock = NOW + 50_000;
+    const provedAt = clock + TIMESTAMP_TOLERANCE_MS;
+    const second = { ...(await makeTurnProof(7, provedAt)), bucket: 'opaque-ip-bucket' };
+    expect((await issuer.fetch(await tokenRequest(second, clock))).status).toBe(200);
+
+    clock = NOW + RATE_LIMIT_WINDOW_MS + 1;
+    await issuer.alarm();
+
+    expect(context.storage.deleteAllCalls).toBe(0);
+    expect(context.storage.tableNames()).toContain('turn_nonce');
+    expect(context.storage.alarmTime).toBe(provedAt + TIMESTAMP_TOLERANCE_MS + 1);
+  });
+
+  it('keeps the first cleanup alarm of an instance when it issues a later token', async () => {
+    let clock = NOW;
+    const context = new MemoryContext();
+    const env = {
+      INTERNAL_HMAC_SECRET: INTERNAL_SECRET,
+      TURN_SHARED_SECRET: TURN_SECRET,
+      TURN_URLS,
+    };
+    const issuer = new TokenIssuerDurableObject(context, env, () => clock);
+    const first = { ...(await makeTurnProof(5)), bucket: 'opaque-ip-bucket-a' };
+    expect((await issuer.fetch(await tokenRequest(first))).status).toBe(200);
+    expect(context.storage.alarmTime).toBe(NOW + RATE_LIMIT_WINDOW_MS + 1);
+
+    clock = NOW + 10;
+    const second = { ...(await makeTurnProof(6, clock)), bucket: 'opaque-ip-bucket-b' };
+    expect((await issuer.fetch(await tokenRequest(second, clock))).status).toBe(200);
+    expect(context.storage.alarmTime).toBe(NOW + RATE_LIMIT_WINDOW_MS + 1);
   });
 });

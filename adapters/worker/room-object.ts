@@ -1,8 +1,11 @@
 import {
   ERR_REGISTER_REJECTED,
   MESSAGE_RATE_LIMIT_PER_MIN,
+  PEER_TIMEOUT_MS,
+  REGISTER_DEADLINE_MS,
   TIMESTAMP_TOLERANCE_MS,
 } from '../../core/constants';
+import { isPeerRegistered } from '../../core/presence';
 import { checkRate } from '../../core/rate-limit';
 import { step, type Effect } from '../../core/room';
 import {
@@ -15,7 +18,9 @@ import {
 } from '../../core/state';
 import { isSignalingScope, type PeerId, type Timestamp } from '../../core/protocol';
 import type { HibernatableWebSocket, RoomDurableObjectContext, WorkerEnv } from './env';
+import { INTERNAL_AUTH_HEADER, verifyInternalAuthToken } from './rate-limit';
 import { parseSocketAttachment, type SocketAttachment } from './socket-state';
+import { clearStorageWhenExpired, storageCleanupTime } from './storage-cleanup';
 
 interface PeerRow extends Record<string, unknown> {
   conn_id: string;
@@ -30,7 +35,7 @@ interface NonceRow extends Record<string, unknown> {
 }
 
 const CLOSE_POLICY_VIOLATION = 1008;
-const TICK_INTERVAL_MS = 5_000;
+const PERSISTED_NONCE_TABLES = ['register_nonce'] as const;
 
 interface RuntimeWebSocketPair {
   readonly 0: HibernatableWebSocket;
@@ -55,45 +60,56 @@ function asMessageText(message: string | ArrayBuffer): string | null {
   }
 }
 
-function samePeerProjection(
-  before: ReadonlyMap<ConnId, PeerEntry>,
-  after: ReadonlyMap<ConnId, PeerEntry>,
-): boolean {
-  if (before.size !== after.size) return false;
-  const beforeEntries = [...before];
-  const afterEntries = [...after];
-  return beforeEntries.every(
-    ([connId, peer], index) =>
-      connId === afterEntries[index]?.[0] && peer.peerId === afterEntries[index]?.[1].peerId,
-  );
-}
-
 /**
  * 每個 instance 對應一個 canonical signaling scope。
  *
- * WebSocket attachment 保存喚醒所需的連線資料；註冊順序與 replay nonce 使用 SQLite，
- * 所以 isolate 被回收後仍能 fail-closed。SQL 永不保存 SDP、ICE 或 TURN credential。
+ * WebSocket attachment 保存喚醒所需的連線資料；註冊順序與 register nonce 使用 SQLite，
+ * 所以 isolate 被回收後也能 fail-closed。signal nonce 只保存在本行程記憶體的已見表，
+ * 喚醒後的新行程以空的已見表開始。SQL 永不保存 SDP、ICE 或 TURN credential。
  */
 export class RoomDurableObject {
   /** 依連線識別保存目前喚醒行程內的 WebSocket 物件。 */
   private readonly sockets = new Map<ConnId, HibernatableWebSocket>();
   /** 保存目前房間狀態；尚無有效連線時為空值。 */
   private state: RoomState | null = null;
+  /** 資料表是否已建立並已從持久狀態恢復房間；行程啟動與儲存清空之後為 false。 */
+  private storageReady = false;
+  /**
+   * 本行程排定、還沒觸發的 alarm 時間；行程啟動後還沒由本行程排程、alarm 已觸發，或儲存收尾
+   * 自行重排之後為空值，此時有房間狀態的下一次排程一定呼叫 setAlarm。
+   */
+  private alarmAt: number | null = null;
 
+  /** 喚醒時已有 WebSocket 才立即恢復房間；沒有連線的 instance 等到第一次需要儲存時才建立資料表。 */
   constructor(
     private readonly ctx: RoomDurableObjectContext,
     readonly env: WorkerEnv,
     private readonly now: () => number = Date.now,
   ) {
+    if (this.ctx.getWebSockets().length > 0) this.ensureStorage();
+  }
+
+  /**
+   * 儲存路徑的唯一入口：本行程還沒建立資料表時（行程第一次呼叫，或儲存清空之後）建立資料表、
+   * 清理過期 nonce、恢復房間狀態、刪除對應不到存活連線的 room_peer 列並排程 alarm，其餘呼叫
+   * 不做任何事。建構子（喚醒時已有連線）、
+   * 接受連線與 alarm 呼叫本入口；房間狀態只在本入口或接受連線之後出現，訊息與關閉處理在房間
+   * 狀態為空值時直接返回，所以兩者寫入 SQL 時資料表已經建立。
+   */
+  private ensureStorage(): void {
+    if (this.storageReady) return;
     this.createSchema();
     this.restore();
+    this.storageReady = true;
     this.scheduleAlarm();
   }
 
-  /** 驗證 WebSocket upgrade 與房間 scope 後接受新連線。 */
+  /** 處理 Worker 轉來的在線查詢；其餘請求驗證 WebSocket upgrade 與房間 scope 後接受新連線。 */
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const scope = url.searchParams.get('room');
+    if (request.method === 'POST' && url.pathname === '/presence')
+      return this.answerPresence(request, scope);
     if (
       request.method !== 'GET' ||
       request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
@@ -112,6 +128,43 @@ export class RoomDurableObject {
       status: 101,
       webSocket: client,
     } as ResponseInit & { webSocket: HibernatableWebSocket });
+  }
+
+  /**
+   * 回答指定 PeerId 是否在本房間的已註冊名單內：驗證以房間 scope 為 bucket 的內部 presence 權杖後，
+   * 只讀記憶體內的房間狀態，不接受連線、不執行 SQL、不排 alarm、不送訊息；
+   * 沒有連線的 instance 回答查詢時不建立資料表。
+   */
+  private async answerPresence(request: Request, scope: string | null): Promise<Response> {
+    const secret = this.env.INTERNAL_HMAC_SECRET;
+    if (secret === undefined || secret === '')
+      return Response.json({ error: 'not-configured' }, { status: 503 });
+    if (scope === null || !isSignalingScope(scope))
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    if (
+      !(await verifyInternalAuthToken({
+        token: request.headers.get(INTERNAL_AUTH_HEADER),
+        secret,
+        purpose: 'presence',
+        bucket: scope,
+        now: this.now(),
+      }))
+    )
+      return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (this.state !== null && this.state.room !== scope)
+      return Response.json({ error: 'scope-mismatch' }, { status: 409 });
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    }
+    if (body === null || Object.keys(body as object).length !== 1)
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    const peerId = (body as { peerId?: unknown }).peerId;
+    if (typeof peerId !== 'string' || peerId.length === 0)
+      return Response.json({ error: 'invalid-request' }, { status: 400 });
+    return Response.json({ present: isPeerRegistered(this.state, peerId as PeerId) });
   }
 
   /**
@@ -135,6 +188,7 @@ export class RoomDurableObject {
       socket.close(CLOSE_POLICY_VIOLATION, ERR_REGISTER_REJECTED);
       return;
     }
+    this.ensureStorage();
 
     const attachment: SocketAttachment = {
       version: 1,
@@ -199,9 +253,22 @@ export class RoomDurableObject {
     this.removeSocket(socket);
   }
 
-  /** Cloudflare alarm handler：喚醒後執行核心 tick，回收未註冊或失聯的連線。 */
-  alarm(): void {
-    if (this.state === null) return;
+  /**
+   * Cloudflare alarm handler：房間有連線時執行核心 tick，回收逾時未註冊或失聯的連線、剪除時戳窗外的
+   * nonce 並刪除到期的 register nonce 列，處理完後依需要排下一次 alarm；房間沒有連線時執行儲存收尾，
+   * 所有 register nonce 到期後清空整個物件儲存，下一條連線重新建立資料表。
+   */
+  async alarm(): Promise<void> {
+    this.alarmAt = null;
+    this.ensureStorage();
+    if (this.state === null || isRoomEmpty(this.state)) {
+      if (!(await clearStorageWhenExpired(this.ctx.storage, PERSISTED_NONCE_TABLES, this.now())))
+        return;
+      this.state = null;
+      this.sockets.clear();
+      this.storageReady = false;
+      return;
+    }
     const now = this.now() as Timestamp;
     const before = this.state;
     let present = before;
@@ -226,10 +293,7 @@ export class RoomDurableObject {
     }
     const result = step(present, { kind: 'tick' }, now);
     if (!this.persistTransition(before, result.state)) return;
-    this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.sql.exec('DELETE FROM register_nonce WHERE expires_at < ?', now);
-      this.ctx.storage.sql.exec('DELETE FROM signal_nonce WHERE expires_at < ?', now);
-    });
+    this.ctx.storage.sql.exec('DELETE FROM register_nonce WHERE expires_at < ?', now);
     this.state = result.state;
     this.refreshAttachments();
     this.deliver(result.effects);
@@ -256,26 +320,34 @@ export class RoomDurableObject {
       )
     `);
     sql.exec('CREATE INDEX IF NOT EXISTS register_nonce_expiry ON register_nonce(expires_at)');
-    sql.exec(`
-      CREATE TABLE IF NOT EXISTS signal_nonce (
-        signer TEXT NOT NULL,
-        nonce_hex TEXT NOT NULL,
-        timestamp INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL,
-        PRIMARY KEY (signer, nonce_hex)
-      )
-    `);
-    sql.exec('CREATE INDEX IF NOT EXISTS signal_nonce_expiry ON signal_nonce(expires_at)');
   }
 
-  /** 從 WebSocket attachments 與 SQL 恢復可驗證的房間狀態。 */
+  /**
+   * 從 WebSocket attachments 與 SQL 恢復可驗證的房間狀態；register nonce 從 SQL 載入，
+   * signal nonce 已見表以空表開始。恢復後刪除 room_peer 內對應不到存活連線的列，沒有任何
+   * 存活連線時每一列都被刪除。
+   */
   private restore(): void {
-    const now = this.now();
-    this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.sql.exec('DELETE FROM register_nonce WHERE expires_at < ?', now);
-      this.ctx.storage.sql.exec('DELETE FROM signal_nonce WHERE expires_at < ?', now);
-    });
+    this.ctx.storage.sql.exec('DELETE FROM register_nonce WHERE expires_at < ?', this.now());
+    const livePeerConnections = this.restoreRoom();
+    const sql = this.ctx.storage.sql;
+    const stalePeerRows = sql
+      .exec<Pick<PeerRow, 'conn_id'>>('SELECT conn_id FROM room_peer')
+      .toArray()
+      .filter((row) => !livePeerConnections.has(row.conn_id));
+    if (stalePeerRows.length > 0)
+      this.ctx.storage.transactionSync(() => {
+        for (const row of stalePeerRows)
+          sql.exec('DELETE FROM room_peer WHERE conn_id = ?', row.conn_id);
+      });
+  }
 
+  /**
+   * 從 WebSocket attachments 與 room_peer 恢復房間狀態，回傳恢復為已註冊成員的連線識別；
+   * 沒有任何 attachment 或 attachment 分屬多個 scope 時回傳空集合且不設定房間狀態。
+   */
+  private restoreRoom(): Set<ConnId> {
+    const livePeerConnections = new Set<ConnId>();
     const attachments = new Map<
       ConnId,
       {
@@ -291,16 +363,16 @@ export class RoomDurableObject {
       }
       attachments.set(attachment.connId, { socket, attachment });
     }
-    if (attachments.size === 0) return;
+    if (attachments.size === 0) return livePeerConnections;
 
     const scopes = new Set([...attachments.values()].map(({ attachment }) => attachment.scope));
     if (scopes.size !== 1) {
       for (const { socket } of attachments.values())
         socket.close(CLOSE_POLICY_VIOLATION, ERR_REGISTER_REJECTED);
-      return;
+      return livePeerConnections;
     }
     const scope = scopes.values().next().value;
-    if (typeof scope !== 'string') return;
+    if (typeof scope !== 'string') return livePeerConnections;
 
     const peers = new Map<ConnId, PeerEntry>();
     const peerRows = this.ctx.storage.sql
@@ -308,7 +380,6 @@ export class RoomDurableObject {
         'SELECT conn_id, peer_id, registration_order FROM room_peer ORDER BY registration_order',
       )
       .toArray();
-    const livePeerConnections = new Set<string>();
     for (const row of peerRows) {
       const live = attachments.get(row.conn_id);
       if (
@@ -324,13 +395,6 @@ export class RoomDurableObject {
       livePeerConnections.add(row.conn_id);
     }
 
-    const stalePeerRows = peerRows.filter((row) => !livePeerConnections.has(row.conn_id));
-    if (stalePeerRows.length > 0)
-      this.ctx.storage.transactionSync(() => {
-        for (const row of stalePeerRows)
-          this.ctx.storage.sql.exec('DELETE FROM room_peer WHERE conn_id = ?', row.conn_id);
-      });
-
     const pending = new Map<ConnId, Timestamp>();
     for (const [connId, live] of attachments) {
       if (live.attachment.peerId === null)
@@ -342,15 +406,15 @@ export class RoomDurableObject {
       this.sockets.set(connId, live.socket);
     }
 
-    const seenRegisterNonces = this.loadNonces('register_nonce');
-    const seenSignalNonces = this.loadNonces('signal_nonce');
-    this.state = { room: scope, peers, pending, seenRegisterNonces, seenSignalNonces };
+    const seenRegisterNonces = this.loadRegisterNonces();
+    this.state = { room: scope, peers, pending, seenRegisterNonces, seenSignalNonces: new Map() };
+    return livePeerConnections;
   }
 
-  /** 從指定資料表載入未到期的重放 nonce。 */
-  private loadNonces(table: 'register_nonce' | 'signal_nonce'): Map<string, Timestamp> {
+  /** 從 register_nonce 資料表載入未到期的 register nonce。 */
+  private loadRegisterNonces(): Map<string, Timestamp> {
     const rows = this.ctx.storage.sql
-      .exec<NonceRow>(`SELECT signer, nonce_hex, timestamp FROM ${table}`)
+      .exec<NonceRow>('SELECT signer, nonce_hex, timestamp FROM register_nonce')
       .toArray();
     return new Map(
       rows.map((row) => [
@@ -362,30 +426,13 @@ export class RoomDurableObject {
 
   /**
    * 先持久化再送 effect；唯一鍵衝突時整筆 transition fail-closed，不會先把訊息轉發。
+   * 持久化的內容是新加入的 register nonce 與名冊的增減；signal nonce 只留在記憶體。
    */
   private persistTransition(before: RoomState, after: RoomState): boolean {
     try {
       this.ctx.storage.transactionSync(() => {
-        this.persistNewNonces(
-          'register_nonce',
-          before.seenRegisterNonces,
-          after.seenRegisterNonces,
-        );
-        this.persistNewNonces('signal_nonce', before.seenSignalNonces, after.seenSignalNonces);
-
-        if (!samePeerProjection(before.peers, after.peers)) {
-          this.ctx.storage.sql.exec('DELETE FROM room_peer');
-          let order = 0;
-          for (const [connId, peer] of after.peers) {
-            this.ctx.storage.sql.exec(
-              'INSERT INTO room_peer (conn_id, peer_id, registration_order) VALUES (?, ?, ?)',
-              connId,
-              peer.peerId,
-              order,
-            );
-            order += 1;
-          }
-        }
+        this.persistNewRegisterNonces(before.seenRegisterNonces, after.seenRegisterNonces);
+        this.persistPeerChanges(before.peers, after.peers);
       });
       return true;
     } catch {
@@ -393,9 +440,8 @@ export class RoomDurableObject {
     }
   }
 
-  /** 僅持久化狀態轉移新加入的 nonce，讓唯一鍵負責重放防護。 */
-  private persistNewNonces(
-    table: 'register_nonce' | 'signal_nonce',
+  /** 僅持久化狀態轉移新加入的 register nonce，讓唯一鍵負責重放防護。 */
+  private persistNewRegisterNonces(
     before: ReadonlyMap<string, Timestamp>,
     after: ReadonlyMap<string, Timestamp>,
   ): void {
@@ -403,11 +449,41 @@ export class RoomDurableObject {
       if (before.has(key)) continue;
       const [signer, nonceHex] = splitNonceKey(key);
       this.ctx.storage.sql.exec(
-        `INSERT INTO ${table} (signer, nonce_hex, timestamp, expires_at) VALUES (?, ?, ?, ?)`,
+        'INSERT INTO register_nonce (signer, nonce_hex, timestamp, expires_at) VALUES (?, ?, ?, ?)',
         signer,
         nonceHex,
         timestamp,
         timestamp + TIMESTAMP_TOLERANCE_MS,
+      );
+    }
+  }
+
+  /**
+   * 把名冊的增減寫入 room_peer：離開的成員刪除一列；同一 PeerId 以新連線取代舊連線時更新該列的
+   * conn_id、保留原註冊序；新加入的成員插入一列，registration_order 接在現有最大值之後。
+   */
+  private persistPeerChanges(
+    before: ReadonlyMap<ConnId, PeerEntry>,
+    after: ReadonlyMap<ConnId, PeerEntry>,
+  ): void {
+    const sql = this.ctx.storage.sql;
+    const afterConnByPeer = new Map<PeerId, ConnId>();
+    for (const [connId, peer] of after) afterConnByPeer.set(peer.peerId, connId);
+    const beforePeerIds = new Set<PeerId>();
+    for (const [connId, peer] of before) {
+      beforePeerIds.add(peer.peerId);
+      if (after.has(connId)) continue;
+      const replacement = afterConnByPeer.get(peer.peerId);
+      if (replacement === undefined) sql.exec('DELETE FROM room_peer WHERE conn_id = ?', connId);
+      else sql.exec('UPDATE room_peer SET conn_id = ? WHERE conn_id = ?', replacement, connId);
+    }
+    for (const [connId, peer] of after) {
+      if (before.has(connId) || beforePeerIds.has(peer.peerId)) continue;
+      sql.exec(
+        `INSERT INTO room_peer (conn_id, peer_id, registration_order)
+         SELECT ?, ?, COALESCE(MAX(registration_order), -1) + 1 FROM room_peer`,
+        connId,
+        peer.peerId,
       );
     }
   }
@@ -448,11 +524,40 @@ export class RoomDurableObject {
     if (!this.persistTransition(this.state, result.state)) return;
     this.state = result.state;
     this.deliver(result.effects);
+    this.scheduleAlarm();
   }
 
-  /** 在房間非空時排程下一次逾時回收 alarm。 */
+  /**
+   * 回傳房間下一次需要 alarm 的時間；沒有房間狀態時為空值。
+   *
+   * 房間非空時取下列時間中最早的一個：待註冊連線的註冊期限（connectedAt＋REGISTER_DEADLINE_MS＋1）、
+   * 已註冊成員的存活期限（lastSeenAt＋PEER_TIMEOUT_MS＋1）、register nonce 到期之後 1 毫秒
+   * （expires_at＋1，expires_at＝時戳＋TIMESTAMP_TOLERANCE_MS）。房間清空時取儲存收尾的時間（{@link storageCleanupTime}）。
+   */
+  private neededAlarmAt(): number | null {
+    const state = this.state;
+    if (state === null) return null;
+    if (isRoomEmpty(state))
+      return storageCleanupTime(this.ctx.storage, PERSISTED_NONCE_TABLES, this.now());
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const connectedAt of state.pending.values())
+      earliest = Math.min(earliest, connectedAt + REGISTER_DEADLINE_MS + 1);
+    for (const peer of state.peers.values())
+      earliest = Math.min(earliest, peer.lastSeenAt + PEER_TIMEOUT_MS + 1);
+    for (const timestamp of state.seenRegisterNonces.values())
+      earliest = Math.min(earliest, timestamp + TIMESTAMP_TOLERANCE_MS + 1);
+    return earliest;
+  }
+
+  /**
+   * 依 {@link neededAlarmAt} 排程 alarm：本行程已排定一個不晚於所需時間的 alarm 時不呼叫 setAlarm；
+   * 其餘情況呼叫 setAlarm 並記住該時間。
+   */
   private scheduleAlarm(): void {
-    if (this.state === null || isRoomEmpty(this.state)) return;
-    void this.ctx.storage.setAlarm(this.now() + TICK_INTERVAL_MS);
+    const needed = this.neededAlarmAt();
+    if (needed === null) return;
+    if (this.alarmAt !== null && this.alarmAt <= needed) return;
+    void this.ctx.storage.setAlarm(needed);
+    this.alarmAt = needed;
   }
 }

@@ -15,6 +15,7 @@ export default defineConfig({
     exclude: [
       ...configDefaults.exclude,
       '**/*.e2e.spec.ts',
+      'scripts/check-audit-diff.test.mjs',
       'scripts/comment-hook-runner.test.mjs',
       'scripts/eslint-comment-quality.test.mjs',
       'scripts/issue-maintenance.test.mjs',
