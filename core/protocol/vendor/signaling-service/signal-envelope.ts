@@ -19,13 +19,8 @@ import { parseRoomId } from '../room-identity';
 const MAX_SDP_BYTES = 128 * 1024;
 const MAX_CANDIDATE_CHARS = 4096;
 const MAX_ICE_FIELD_CHARS = 256;
-/**
- * 房間頻道紀錄（JSON UTF-8）的位元組上限。最大的紀錄是附兩份繼任名冊（自己的名冊與繼任證明內嵌的
- * 前任名冊）與前任關房的房主公告：名冊各 8 個節點身分（簽署者本人之外至多 256 字元），加上至多 2048
- * 字元的 signaling 端點、512 字元的場地識別與 64 字元的版本字串，數字欄位取最大安全整數；這樣組出的
- * 紀錄實測為 9,450 位元組。上限取 16 KiB，收得下這則紀錄。
- */
-export const ROOM_RECORD_MAX_BYTES = 16 * 1024;
+/** 房間頻道紀錄（JSON UTF-8）的位元組上限；與 Gossip 單則訊息的上限 GOSSIP_MESSAGE_MAX_BYTES 同值。 */
+export const ROOM_RECORD_MAX_BYTES = 64 * 1024;
 /**
  * signaling 伺服器每條連線每分鐘轉送的訊息則數上限；超過的訊息由伺服器丟棄。用戶端的送出額度以此推導。
  */

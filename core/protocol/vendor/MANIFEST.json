@@ -1,6 +1,6 @@
 {
   "upstreamRepo": "https://github.com/xjustloveux/open-4wd",
-  "upstreamCommit": "603b4af3080faa381aef2d267a23cb6502507743",
+  "upstreamCommit": "a0351fa9bb4610c83c85650002948e9929c68345",
   "upstreamSrcRoot": "src/",
   "files": [
     {
@@ -31,7 +31,7 @@
       "kind": "vendored",
       "local": "signaling-service/signal-envelope.ts",
       "upstream": "src/signaling-service/signal-envelope.ts",
-      "sha256": "d65c11f7d08e9201419a649e7ee758f1cfbca23c81aeacb2ebc9366dae887c02"
+      "sha256": "a67ef66f383f9616ab1b2ea229d9bfb8c7f4ee2bbbe5df45e7b37c046e816d9a"
     },
     {
       "kind": "vendored",
