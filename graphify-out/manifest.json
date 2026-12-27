@@ -104,16 +104,16 @@
     "semantic_hash": "5e919198afa74abecc379a68f3689442"
   },
   "core/protocol/shim/system-constants.ts": {
-    "ast_hash": "d3b08d08ede876d92aa89324abe86365",
-    "semantic_hash": "d3b08d08ede876d92aa89324abe86365"
+    "ast_hash": "750e46bbb905bd677174bfeb62cb3dd6",
+    "semantic_hash": "750e46bbb905bd677174bfeb62cb3dd6"
   },
   "core/protocol/vendor/encoding/bytes.ts": {
     "ast_hash": "626f28e4cd251237c132cd8298671861",
     "semantic_hash": "626f28e4cd251237c132cd8298671861"
   },
   "core/protocol/vendor/key-manager/ed25519.ts": {
-    "ast_hash": "f1f9238288a51c3910988f3988089e16",
-    "semantic_hash": "f1f9238288a51c3910988f3988089e16"
+    "ast_hash": "b4ab06264b6220e2a50cfff361294e8e",
+    "semantic_hash": "b4ab06264b6220e2a50cfff361294e8e"
   },
   "core/protocol/vendor/key-manager/index.ts": {
     "ast_hash": "628c7918912681c167f5d798163c5ee1",
@@ -144,8 +144,8 @@
     "semantic_hash": "318c1cd7908bff7f167ffdd1e69b9321"
   },
   "core/protocol/vendor/signaling-service/signal-envelope.ts": {
-    "ast_hash": "7f9c6d7bdf487f1f0aeb2b71db9c7064",
-    "semantic_hash": "7f9c6d7bdf487f1f0aeb2b71db9c7064"
+    "ast_hash": "a368c5f8e7f19120280ac6eb8e1de08d",
+    "semantic_hash": "a368c5f8e7f19120280ac6eb8e1de08d"
   },
   "core/protocol/vendor/signaling-service/wire-parser.spec.ts": {
     "ast_hash": "110a8e49a6f061e3aaec3fe772343151",
