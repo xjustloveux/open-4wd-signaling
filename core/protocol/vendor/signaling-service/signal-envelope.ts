@@ -115,6 +115,20 @@ export function sdpIceUfrags(sdp: string): ReadonlySet<string> {
   return new Set(Array.from(sdp.matchAll(/^a=ice-ufrag:(\S+)\s*$/gmu), (match) => match[1]!));
 }
 
+/** SDP 中的 a=candidate 行；sdpMLineIndex 為所在媒體段的次序，第一個 m= 行之前的為 0。 */
+export function sdpCandidates(
+  sdp: string,
+): { readonly candidate: string; readonly sdpMLineIndex: number }[] {
+  const found: { candidate: string; sdpMLineIndex: number }[] = [];
+  let section = -1;
+  for (const line of sdp.split(/\r?\n/u)) {
+    if (line.startsWith('m=')) section += 1;
+    else if (line.startsWith('a=candidate:'))
+      found.push({ candidate: line.slice(2), sdpMLineIndex: Math.max(0, section) });
+  }
+  return found;
+}
+
 /** 僅允許正式房間實例 ID 與 match digest，避免 global lobby 或任意 namespace。 */
 export function isSignalingScope(value: unknown): value is string {
   return (

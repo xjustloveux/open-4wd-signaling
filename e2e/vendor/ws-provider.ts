@@ -77,16 +77,21 @@ export class WebSocketSignalingProvider implements SignalingProvider {
     this.registerTimeoutMs = config.registerTimeoutMs ?? Network.signaling.HANDSHAKE_TIMEOUT_MS;
   }
 
-  /** 開啟指定房間的 WebSocket 信令 session，驗證握手後隔離其訊息與關閉生命週期。 */
+  /**
+   * 開啟指定房間的 WebSocket 信令 session，驗證握手後隔離其訊息與關閉生命週期。signal 中止時關閉連線並以失敗結束，中止之後
+   * 不送出註冊。
+   */
   async openSession(input: {
     readonly localPeerId: PeerId;
     readonly scope: string;
+    readonly signal?: AbortSignal;
   }): Promise<Result<SignalingSession>> {
     if (!isSignalingScope(input.scope)) return err(new Error('signaling scope 無效'));
     const sign = this.config.sign;
     if (sign === undefined) return err(new Error('signaling session 缺少身分簽章埠'));
 
     const proof = await buildRegisterProof(input.localPeerId, input.scope, sign, Date.now());
+    if (input.signal?.aborted === true) return err(new Error('signaling session 開啟已取消'));
     let socket: WebSocketLike;
     try {
       socket = this.config.createWebSocket(this.config.wsUrl(input.scope));
@@ -101,8 +106,14 @@ export class WebSocketSignalingProvider implements SignalingProvider {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          input.signal?.removeEventListener('abort', onAbort);
           resolve(result);
         };
+        const onAbort = (): void => {
+          socket.close();
+          settle(err(new Error('signaling session 開啟已取消')));
+        };
+        input.signal?.addEventListener('abort', onAbort);
         const timer = setTimeout(() => {
           socket.close();
           settle(err(new Error('signaling register 逾時')));
@@ -110,6 +121,7 @@ export class WebSocketSignalingProvider implements SignalingProvider {
         socket.onerror = () => settle(err(new Error('WebSocket 連線錯誤')));
         socket.onclose = () => settle(err(new Error('WebSocket 提前關閉')));
         socket.onopen = () => {
+          if (settled) return;
           const register: SignalingWire = {
             type: 'register',
             sender: input.localPeerId,
