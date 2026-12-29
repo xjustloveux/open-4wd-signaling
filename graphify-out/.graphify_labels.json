@@ -35,5 +35,8 @@
   "33": "workflow.spec.ts",
   "34": "turn-token-endpoint.spec.ts",
   "35": "turn-token-request.ts",
-  "36": "turn-token.ts"
+  "36": "turn-token.ts",
+  "37": "AdmissionLimiterDurableObject",
+  "38": "SignalingSession",
+  "39": "MemoryStorage"
 }

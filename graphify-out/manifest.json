@@ -64,8 +64,8 @@
     "semantic_hash": "7a36c4545fb895a1874ab44840246376"
   },
   "adapters/worker/worker-configuration.d.ts": {
-    "ast_hash": "fcffbe77493775e8f36365beee62b423",
-    "semantic_hash": "fcffbe77493775e8f36365beee62b423"
+    "ast_hash": "f18a0c0e5840d29fe17a232d4fa6a940",
+    "semantic_hash": "f18a0c0e5840d29fe17a232d4fa6a940"
   },
   "adapters/worker/worker.spec.ts": {
     "ast_hash": "104c972d7f6f7624bbbb5f4c996896d8",
@@ -144,8 +144,8 @@
     "semantic_hash": "318c1cd7908bff7f167ffdd1e69b9321"
   },
   "core/protocol/vendor/signaling-service/signal-envelope.ts": {
-    "ast_hash": "a368c5f8e7f19120280ac6eb8e1de08d",
-    "semantic_hash": "a368c5f8e7f19120280ac6eb8e1de08d"
+    "ast_hash": "8e7410f4061b043155e7f39368283e63",
+    "semantic_hash": "8e7410f4061b043155e7f39368283e63"
   },
   "core/protocol/vendor/signaling-service/wire-parser.spec.ts": {
     "ast_hash": "110a8e49a6f061e3aaec3fe772343151",
@@ -288,8 +288,8 @@
     "semantic_hash": "a722cff1dddeaa28196aba48f69dc8a7"
   },
   "e2e/vendor/ws-provider.ts": {
-    "ast_hash": "3133ea1e95803325f7bcc4cb2c1328e9",
-    "semantic_hash": "3133ea1e95803325f7bcc4cb2c1328e9"
+    "ast_hash": "ebe5f554edf0f02f3fce4802afb7002d",
+    "semantic_hash": "ebe5f554edf0f02f3fce4802afb7002d"
   },
   "scripts/check-audit-diff.mjs": {
     "ast_hash": "7a4316a0b243aa42dc0e27948f8d99d3",
