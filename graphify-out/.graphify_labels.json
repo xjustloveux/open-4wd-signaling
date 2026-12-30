@@ -38,5 +38,7 @@
   "36": "turn-token.ts",
   "37": "AdmissionLimiterDurableObject",
   "38": "SignalingSession",
-  "39": "MemoryStorage"
+  "39": "MemoryStorage",
+  "40": "turn-token-endpoint.spec.ts",
+  "41": "turn-token-request.ts"
 }

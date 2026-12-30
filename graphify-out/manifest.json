@@ -132,12 +132,16 @@
     "semantic_hash": "412b9a5edad8d6acd253589bbaceb02b"
   },
   "core/protocol/vendor/room-identity/index.ts": {
-    "ast_hash": "912b85e90fbc2a3a9d8b747627f1236f",
-    "semantic_hash": "912b85e90fbc2a3a9d8b747627f1236f"
+    "ast_hash": "a1719531a85c57338390e42c50096e7b",
+    "semantic_hash": "a1719531a85c57338390e42c50096e7b"
   },
   "core/protocol/vendor/room-identity/room-id.ts": {
     "ast_hash": "f0af220aeffd421fcbdecfe717775732",
     "semantic_hash": "f0af220aeffd421fcbdecfe717775732"
+  },
+  "core/protocol/vendor/room-identity/room-key.ts": {
+    "ast_hash": "e18d60ca67ce6f1f24ef8b38d3cdc7ce",
+    "semantic_hash": "e18d60ca67ce6f1f24ef8b38d3cdc7ce"
   },
   "core/protocol/vendor/signaling-service/register-auth.ts": {
     "ast_hash": "318c1cd7908bff7f167ffdd1e69b9321",
