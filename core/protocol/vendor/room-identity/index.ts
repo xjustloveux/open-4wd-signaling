@@ -6,3 +6,4 @@ export {
   parseRoomId,
   type RoomId,
 } from './room-id';
+export { roomAddressOf, roomKeyOf, type RoomAddress, type RoomKey } from './room-key';

@@ -1,6 +1,6 @@
 {
   "upstreamRepo": "https://github.com/xjustloveux/open-4wd",
-  "upstreamCommit": "ed3eabcd2f0727cf6797a5337712f8de8bb8a21e",
+  "upstreamCommit": "f7901811a3fb9d907078961701ad97e673eb6a8e",
   "upstreamSrcRoot": "src/",
   "files": [
     {
@@ -37,13 +37,19 @@
       "kind": "vendored",
       "local": "room-identity/index.ts",
       "upstream": "src/room-identity/index.ts",
-      "sha256": "ab9812f25779d803426905fa92bdfe6f88fe90d89e0fdcda911c6a9e63c73eda"
+      "sha256": "a7f82ee8bd281e8dc8a8f2b8aeec0bff1d108f49add15919b372311ced185a3a"
     },
     {
       "kind": "vendored",
       "local": "room-identity/room-id.ts",
       "upstream": "src/room-identity/room-id.ts",
       "sha256": "87f300f986ba8e6b5a79af8da63ee6e182e4c0ad8d530911ca3a1dd5cf9c0ab0"
+    },
+    {
+      "kind": "vendored",
+      "local": "room-identity/room-key.ts",
+      "upstream": "src/room-identity/room-key.ts",
+      "sha256": "43d7c638424e5c0f0416a15f1a66d1151909327fba13089ffc9cfba7f7fc987e"
     },
     {
       "kind": "vendored",
