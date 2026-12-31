@@ -1,6 +1,6 @@
 {
   "upstreamRepo": "https://github.com/open-4wd/open-4wd",
-  "upstreamCommit": "522e915241d32863ac5b472d43150452d5f51d99",
+  "upstreamCommit": "953595311ed8fb62e148f6899184fa1deb85333a",
   "upstreamSrcRoot": "src/",
   "files": [
     {
