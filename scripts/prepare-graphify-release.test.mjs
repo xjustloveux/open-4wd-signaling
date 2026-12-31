@@ -43,7 +43,7 @@ test('builds deterministic public Graphify release assets', async () => {
       await prepareGraphifyRelease({
         graphPath,
         outputDirectory,
-        repository: 'xjustloveux/open-4wd-signaling',
+        repository: 'open-4wd/open-4wd-signaling',
         sourceSha: SHA,
         generatedAt: '2026-08-18T00:00:00.000Z',
       }),
@@ -75,7 +75,7 @@ test('packages a direct-file interactive viewer with the pre-launch manifest sch
   const manifest = await prepareGraphifyRelease({
     graphPath,
     outputDirectory,
-    repository: 'xjustloveux/open-4wd-signaling',
+    repository: 'open-4wd/open-4wd-signaling',
     sourceSha: SHA,
     generatedAt: '2026-08-18T00:00:00.000Z',
   });
@@ -126,7 +126,7 @@ test('rejects private source paths before publishing', async () => {
     prepareGraphifyRelease({
       graphPath,
       outputDirectory: join(temporary, 'output'),
-      repository: 'xjustloveux/open-4wd-signaling',
+      repository: 'open-4wd/open-4wd-signaling',
       sourceSha: SHA,
       generatedAt: '2026-08-18T00:00:00.000Z',
     }),

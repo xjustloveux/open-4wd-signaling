@@ -26,7 +26,7 @@ jobs:
       # 只 checkout 釘定的 immutable commit（帶完整歷史以計算落後筆數）；master 用 git fetch 取得，不 checkout 浮動分支。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: xjustloveux/open-4wd-specs
+          repository: open-4wd/open-4wd-specs
           ref: ${{ steps.specs-lock.outputs.commit }}
           path: .ci/open-4wd-specs
           lfs: false

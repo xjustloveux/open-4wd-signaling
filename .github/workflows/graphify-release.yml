@@ -97,7 +97,7 @@ jobs:
         with:
           client-id: ${{ vars.OPEN4WD_GRAPH_APP_CLIENT_ID }}
           private-key: ${{ secrets.OPEN4WD_GRAPH_APP_PRIVATE_KEY }}
-          owner: xjustloveux
+          owner: open-4wd
           repositories: open-4wd-specs
       - name: Notify specs without trusting payload as source data
         if: ${{ steps.app.outputs.configured == 'true' }}
@@ -106,7 +106,7 @@ jobs:
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
         shell: bash
         run: |
-          gh api --method POST repos/xjustloveux/open-4wd-specs/dispatches \
+          gh api --method POST repos/open-4wd/open-4wd-specs/dispatches \
             -f event_type=graphify-release-published \
             -f client_payload[repository]="${GITHUB_REPOSITORY}" \
             -f client_payload[tag]="${RELEASE_TAG}"

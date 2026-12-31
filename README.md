@@ -1,6 +1,6 @@
 # open-4wd-signaling
 
-[![CI](https://github.com/xjustloveux/open-4wd-signaling/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/xjustloveux/open-4wd-signaling/actions/workflows/ci.yml)
+[![CI](https://github.com/open-4wd/open-4wd-signaling/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/open-4wd/open-4wd-signaling/actions/workflows/ci.yml)
 
 Open4WD 的 WebRTC signaling 公版實作，交換 SDP 與 ICE candidate 以協助瀏覽器建立 P2P
 連線；連線建立後即退出資料路徑，不參與遊戲資料傳輸。
@@ -85,8 +85,8 @@ pnpm check:constants
 - Cloudflare Worker：[就地操作手冊](deploy/cloudflare/README.md)
 - Node Docker：[docker-compose.yml](deploy/docker/docker-compose.yml)
 - Signaling＋TURN 單機：[docker-compose.all-in-one.yml](deploy/docker/docker-compose.all-in-one.yml)
-- TURN 節點：[open-4wd-turn](https://github.com/xjustloveux/open-4wd-turn)
-- 跨 repo 規格：[open-4wd-specs 部署資訊](https://github.com/xjustloveux/open-4wd-specs/tree/master/%E9%83%A8%E7%BD%B2%E8%B3%87%E8%A8%8A)
+- TURN 節點：[open-4wd-turn](https://github.com/open-4wd/open-4wd-turn)
+- 跨 repo 規格：[open-4wd-specs 部署資訊](https://github.com/open-4wd/open-4wd-specs/tree/master/%E9%83%A8%E7%BD%B2%E8%B3%87%E8%A8%8A)
 
 部署後以 `pnpm exec tsx scripts/smoke.ts wss://你的網域` 驗證。任何 Cloudflare account、
 route、custom domain、API Token、`INTERNAL_HMAC_SECRET` 或 TURN secret 只屬營運者環境。
@@ -107,15 +107,15 @@ pnpm check:comments
 
 ## Open4WD 生態
 
-- [主遊戲](https://github.com/xjustloveux/open-4wd)
-- [規格](https://github.com/xjustloveux/open-4wd-specs)
-- [Pinning Template](https://github.com/xjustloveux/open-4wd-pinning)
-- [TURN Template](https://github.com/xjustloveux/open-4wd-turn)
+- [主遊戲](https://github.com/open-4wd/open-4wd)
+- [規格](https://github.com/open-4wd/open-4wd-specs)
+- [Pinning Template](https://github.com/open-4wd/open-4wd-pinning)
+- [TURN Template](https://github.com/open-4wd/open-4wd-turn)
 
 ## 貢獻、安全與授權
 
 一般貢獻請使用 GitHub Issue／Pull Request；安全弱點請依
-[Open4WD Security Reporting](https://github.com/xjustloveux/open-4wd-specs/blob/master/%E8%B3%87%E5%AE%89%E8%A6%8F%E7%AF%84.md#101-reporting)
+[Open4WD Security Reporting](https://github.com/open-4wd/open-4wd-specs/blob/master/%E8%B3%87%E5%AE%89%E8%A6%8F%E7%AF%84.md#101-reporting)
 私下回報，不要公開揭露細節。
 
 [MIT](LICENSE)

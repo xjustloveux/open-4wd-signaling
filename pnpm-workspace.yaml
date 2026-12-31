@@ -8,3 +8,19 @@ allowBuilds:
   # workerd＝Cloudflare Workers 執行期二進位；deploy/cloudflare/worker.e2e.spec.ts 以
   # unstable_dev({ local: true }) 起 miniflare 實跑 Worker，缺它 pnpm e2e 無法執行——必須放行
   workerd: true
+overrides:
+  brace-expansion@>=4.0.0 <5.0.12: 5.0.12
+  cross-spawn@>=7.0.0 <7.1.1: 7.1.2
+  nanoid@<3.3.18: 3.3.18
+  postcss@<=8.5.22: 8.5.23
+  semver@>=7.0.0 <7.8.6: 7.8.6
+  source-map-js@<1.2.2: 1.2.2
+  vite@>=8.0.0 <8.1.7: 8.1.7
+audit:
+  # minimatch GHSA-g3hv-75wg-m249 與 GHSA-c859-jr93-m5j4 的修補版只在 minimatch 11，超出 eslint、
+  # @eslint/config-array 與 @typescript-eslint/typescript-estree 宣告的 ^10 範圍；minimatch 只在 ESLint
+  # 執行時使用（pnpm lint 與 test:scripts 內的 ESLint 測試），比對的 pattern 與路徑都來自 repo 內的檔案，
+  # 以及 eslint、typescript-eslint 套件內建的設定，不含外部輸入。
+  ignore:
+    - GHSA-g3hv-75wg-m249
+    - GHSA-c859-jr93-m5j4

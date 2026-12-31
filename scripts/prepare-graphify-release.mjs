@@ -16,7 +16,7 @@ import {
 } from './graphify-viewer.mjs';
 
 const SHA = /^[0-9a-f]{40}$/u;
-const REPOSITORY = /^xjustloveux\/(open-4wd|open-4wd-pinning|open-4wd-signaling|open-4wd-turn)$/u;
+const REPOSITORY = /^open-4wd\/(open-4wd|open-4wd-pinning|open-4wd-signaling|open-4wd-turn)$/u;
 const GRAPHIFY_VERSION = '0.9.25';
 const ZIP_UTF8 = 0x0800;
 const crcTable = Array.from({ length: 256 }, (_, value) => {
