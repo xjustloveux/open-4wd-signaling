@@ -55,7 +55,7 @@ jobs:
       - name: Checkout immutable public Specs for signaling constants
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: xjustloveux/open-4wd-specs
+          repository: open-4wd/open-4wd-specs
           ref: dd86e5cc7069a8160b8397f24b426c9e55dfed96
           path: .ci/open-4wd-specs
           lfs: false
@@ -66,7 +66,7 @@ jobs:
 
   # 官方上游 required check；不成為一般驗證、build 或 deploy 的 needs。
   comment-quality:
-    if: github.repository == 'xjustloveux/open-4wd-signaling'
+    if: github.repository == 'open-4wd/open-4wd-signaling'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

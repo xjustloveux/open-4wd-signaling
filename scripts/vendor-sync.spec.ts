@@ -57,7 +57,7 @@ async function fixture() {
   await mkdir(join(vendorRoot, 'signaling-service'), { recursive: true });
   await mkdir(join(upstreamRoot, 'signaling-service'), { recursive: true });
   const manifest = {
-    upstreamRepo: 'https://github.com/xjustloveux/open-4wd',
+    upstreamRepo: 'https://github.com/open-4wd/open-4wd',
     upstreamBranch: 'master',
     upstreamSrcRoot: 'src/',
     files: [

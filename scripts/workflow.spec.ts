@@ -5,7 +5,7 @@ describe('public CI and release workflow contracts', () => {
   it('publishes the GitHub CI badge and links the repository license', async () => {
     const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
     expect(readme).toContain(
-      '[![CI](https://github.com/xjustloveux/open-4wd-signaling/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/xjustloveux/open-4wd-signaling/actions/workflows/ci.yml)',
+      '[![CI](https://github.com/open-4wd/open-4wd-signaling/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/open-4wd/open-4wd-signaling/actions/workflows/ci.yml)',
     );
     expect(readme).toContain('[MIT](LICENSE)');
     expect(readme).not.toContain('docs/badges/license-mit.svg');
@@ -86,13 +86,13 @@ describe('public CI and release workflow contracts', () => {
     );
 
     expect(workflow).toMatch(
-      /repository:\s*xjustloveux\/open-4wd-specs[\s\S]*?ref:\s*[0-9a-f]{40}\s*(?:#.*)?\n[\s\S]*?path:\s*\.ci\/open-4wd-specs/u,
+      /repository:\s*open-4wd\/open-4wd-specs[\s\S]*?ref:\s*[0-9a-f]{40}\s*(?:#.*)?\n[\s\S]*?path:\s*\.ci\/open-4wd-specs/u,
     );
     expect(workflow).toMatch(
       /run:\s*pnpm check:constants\s*\n\s*env:\s*\n\s*O4_SPECS_DIR:\s*\$\{\{ github\.workspace \}\}\/\.ci\/open-4wd-specs/u,
     );
     expect(workflow).not.toMatch(
-      /repository:\s*xjustloveux\/open-4wd(?:-(?:pinning|signaling|turn))?(?:\s|$)/mu,
+      /repository:\s*open-4wd\/open-4wd(?:-(?:pinning|signaling|turn))?(?:\s|$)/mu,
     );
   });
 
@@ -101,7 +101,7 @@ describe('public CI and release workflow contracts', () => {
       new URL('../.github/workflows/ci.yml', import.meta.url),
       'utf8',
     );
-    expect(workflow).toContain("if: github.repository == 'xjustloveux/open-4wd-signaling'");
+    expect(workflow).toContain("if: github.repository == 'open-4wd/open-4wd-signaling'");
     expect(workflow).toContain('pnpm check:comments:self-test');
     expect(workflow).toContain('pnpm check:comments');
     expect(workflow).not.toContain('check:comment-language');

@@ -17,7 +17,7 @@ async function vendorFixture(upstreamCommit: string | null = UPSTREAM_COMMIT) {
   await writeFile(
     join(vendorDir, 'MANIFEST.json'),
     JSON.stringify({
-      upstreamRepo: 'https://github.com/xjustloveux/open-4wd',
+      upstreamRepo: 'https://github.com/open-4wd/open-4wd',
       ...(upstreamCommit === null ? {} : { upstreamCommit }),
       upstreamSrcRoot: 'src/',
       files: [
@@ -149,7 +149,7 @@ describe('vendored checker upstream commit', () => {
     );
 
     expect(fetchFn.mock.calls.map(([url]) => String(url))).toEqual([
-      `https://raw.githubusercontent.com/xjustloveux/open-4wd/${UPSTREAM_COMMIT}/src/signaling-service/wire.ts`,
+      `https://raw.githubusercontent.com/open-4wd/open-4wd/${UPSTREAM_COMMIT}/src/signaling-service/wire.ts`,
     ]);
   });
 
